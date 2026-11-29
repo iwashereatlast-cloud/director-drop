@@ -720,6 +720,25 @@ def main():
         # --- 6b4b. the doctor sweep (self-diagnosis) ----------------------
         st, doc_, _ = http("GET", base + "/api/doctor")
         st, wv, _ = http("GET", base + "/api/overview")
+        # --- leo is the master session, not a bot ------------------------
+        st, lv, _ = http("POST", base + "/api/mission",
+                        {"bot": "Leo", "op": "online"})
+        check("bring-online for LEO refuses with the session pointer",
+              lv.get("ok") is False
+              and lv.get("error", {}).get("code") == "refused"
+              and "master session" in lv.get("error", {}).get("message", ""),
+              json.dumps(lv)[:200])
+        st, ov, _ = http("GET", base + "/api/overview")
+        check("the overview exposes leo's name (the modal special-case)",
+              ov.get("leo_name") == "Leo", str(ov.get("leo_name")))
+        # NOTE: the truth-cell special case (Leo's truth = the session
+        # state, unit-proven: api_truth({'rows': [['Leo', ...]]}) fires
+        # only when Leo's row is in the GUI census. In THIS fixture Leo
+        # sits on the shell account (i_was_cmd) which the family census
+        # excludes - LIVE he IS in the census (operator screenshot
+        # 2026-11-29 shows his row), so the special case fires there.
+        # The refusal pin above covers the product behavior here.
+
         # --- the operator console ---------------------------------------
         st, rr1, _ = http("POST", base + "/api/mission",
                           {"op": "raw", "raw": ".playerbots bot remove Ayla"})
