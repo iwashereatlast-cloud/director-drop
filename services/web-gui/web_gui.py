@@ -566,6 +566,17 @@ def api_truth(census):
     rows = census.get("rows", []) if census.get("ok") else []
     for r in rows:
         name, flag = r[0], str(r[6]) == "1"
+        if name == LEO:
+            # LEO IS THE MASTER SESSION, not a bot: no probes, no bot
+            # add/remove - his liveness IS leo.service (the DB flag lies
+            # for him exactly like it does for every bot, A5)
+            out[name] = ({"state": "live",
+                          "why": "the %s session is up" % LEO_UNIT}
+                         if leo_active() else
+                         {"state": "offline",
+                          "why": "the %s session is down - use the Leo "
+                                 "session button" % LEO_UNIT})
+            continue
         p = pos.get(name)
         if p and now - p.get("ts", 0) < horizon:
             out[name] = {"state": "live", "why": "answered a position probe",
@@ -627,6 +638,7 @@ def api_overview():
     out = {"ok": True, "interface": INTERFACE, "queried_at": _now(),
            "census_prefix": CENSUS, "leo": LEO, "leo_unit": LEO_UNIT,
            "leo_active": leo_active(),
+           "leo_name": LEO,
            "tunnel": tunnel_health(),
            "leo_char": db_call("get_character", {"toon": LEO}),
            "leo_group": db_call("get_group_membership", {"toon": LEO}),
@@ -1031,6 +1043,22 @@ def api_mission(bot, op, dest, payload=None):
         # the operator console: no bot required (a '.'-command is Leo's
         # own line); api_raw_op applies its own rails
         return api_raw_op(payload or {})
+    if bot == LEO and op in ("online", "offline", "leave",
+                            "standdown", "state"):
+        # LEO IS THE MASTER SESSION (live 2026-11-29: 'its showing leo as
+        # offline, but not letting me bring him online - whats fighting
+        # itself?'). Nothing fights: 'bot add' cannot add the master to
+        # himself. His on/off IS the session unit.
+        _audit("mission", "refused %s for %s (the master session is not "
+               "a bot)" % (op, bot))
+        return {"ok": False, "queried_at": _now(),
+                "error": {"code": "refused",
+                          "message": "%s is the master session, not a "
+                                     "bot - his on/off is the Leo "
+                                     "session button (systemctl --user "
+                                     "%s %s)" % (bot,
+                                                 "start" if op == "online"
+                                                 else "stop", LEO_UNIT)}}
     if not isinstance(bot, str) or not __import__("re").fullmatch(r"[A-Za-z]+", bot):
         return {"ok": False, "queried_at": _now(),
                 "error": {"code": "bad_request",
@@ -1676,10 +1704,14 @@ async function openModal(name){
     +(m?' &middot; <b>'+esc(MVERBS[m.kind]||m.kind)+' '+esc(m.name)+'</b>':'')
     +'</div>'
     +'<div id="handplay-row" style="margin:6px 0"></div>'
-    +'<div class="sect"><b>existence</b>'
-    +'<button id="op-online">bring online</button> '
-    +'<button id="op-offline">take offline</button> '
-    +'<button id="op-leave">leave party</button></div>'
+    +(name===((overview||{}).leo_name)
+       ? '<div class="sect"><b>existence</b>the master session - his '
+         +'on/off is the SESSION, not a bot command: '
+         +'<button id="op-leo-session">toggle Leo session</button></div>'
+       : '<div class="sect"><b>existence</b>'
+         +'<button id="op-online">bring online</button> '
+         +'<button id="op-offline">take offline</button> '
+         +'<button id="op-leave">leave party</button></div>')
     +'<div class="sect"><b>missions (destination required)</b>'
     +'<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px">'
     +'<input id="dest-in" placeholder="destination (game_tele), e.g. BootyBay" style="width:240px">'
@@ -1743,7 +1775,14 @@ async function openModal(name){
     };
   };
   ['op-travel','op-farm','op-vendor','op-standdown','op-online','op-offline','op-leave']
-    .forEach(id=>{const b=$(id);b.dataset.label=b.textContent;confirmable(b,id.slice(3));});
+    .forEach(id=>{const b=$(id);if(!b)return;
+      b.dataset.label=b.textContent;confirmable(b,id.slice(3));});
+  const lbs=$('op-leo-session');
+  if(lbs){lbs.onclick=async()=>{
+    const r=await jpost('/api/leo',{action:((overview||{}).leo_active?'stop':'start')});
+    lbs.textContent=r.ok?('Leo session '+(r.active?'up':'down')+' (give it a minute)'):(('FAILED: '+(r.error||{}).message)||'?');
+    setTimeout(loadOverview,2500);
+  };}
   $('op-farmzone').onclick=async()=>{
     const out=$('mission-result'); out.textContent='gating...';
     const r=await jpost('/api/mission',{bot:selToon,op:'farmzone',

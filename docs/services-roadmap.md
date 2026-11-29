@@ -132,6 +132,24 @@ Contracts live here so a change is visible to every conversation:
   db-search (logout flushes final position to `characters`). Brain-facing
   outline: `services/rtt-engine/TOOLS.md`.
 
+## Operator rule (2026-11-29): DB functions are UNPROVEN until live-tested
+
+Operator directive, recorded verbatim in spirit: 'you cant use a
+database function till its been handed to me to test ON THE SERVER -
+all your database commands are junk till proven otherwise.' Every new
+or changed db-search tool/query ships with its harness green AND an
+explicit hand-off: the operator runs it live on serverpc and pastes
+the output; only then may its status row call it working. Fixture
+green is 'ready for your test', never 'done'.
+
+On the flag itself (the operator's 'why not fix the database'): the
+characters.online flag is WRITTEN BY THE WORLDSERVER BINARY (the
+core's login/logout path, boot-reset + async queue - A3/A5), not by
+this repo's queries - our reads are correct (the operator's raw mysql
+outputs match ours exactly). Fixing the flag means patching the core
+(out of scope here); this stack's answer is the probe truth layer,
+which is why truth-over-flag is now enforced at every gate.
+
 ## Operator console + the truth-over-flag offline override (2026-11-29, tracker note)
 
 Operator ask: 'a field to control Leo's whispers - bypass all your
