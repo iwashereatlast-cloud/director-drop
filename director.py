@@ -2126,9 +2126,21 @@ def validate(order, bots):
         all_bots = census(online_only=False)
         if bot not in all_bots:
             return "SKIP %s: not in census" % bot
+        # the DB online flag is boot-reset/async (A5) AND this build's
+        # writes lag minutes on BOTH edges (live 2026-11-27: bring Ayla
+        # online, ask to go offline 5s later -> 'already offline' while
+        # she stood there in-game; and the flag sticks ON for logged-out
+        # bots). A live probe beats the flag in both directions - the
+        # same truth-over-flag doctrine as Tier 1. The probe only runs
+        # when the flag DISAGREES with the op's direction, so the common
+        # path costs nothing.
         if cmd.startswith("bot add") and all_bots[bot]["online"]:
-            return "SKIP %s: already online" % bot
+            if _live_position(bot):
+                return "SKIP %s: already online" % bot
+            return None      # flag lies, bot is gone: allow the add
         if cmd.startswith("bot remove") and not all_bots[bot]["online"]:
+            if _live_position(bot):
+                return None  # flag lags, bot answers: remove it
             return "SKIP %s: already offline" % bot
         return None
     if bot not in bots:

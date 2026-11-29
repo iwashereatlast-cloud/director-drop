@@ -132,6 +132,19 @@ Contracts live here so a change is visible to every conversation:
   db-search (logout flushes final position to `characters`). Brain-facing
   outline: `services/rtt-engine/TOOLS.md`.
 
+## Master-command truth gate (2026-11-27, tracker note)
+
+Live (operator): bring Ayla online -> "coming online"; go-offline 5s
+later -> "already offline" while she stood in-game. The bot add/remove
+gate in director.py's validate() trusted the DB online flag alone -
+the same A5 unreliability in reverse (the flag lags minutes behind a
+login AND sticks on after logout on this build). Fixed per the stack's
+own doctrine: when the flag DISAGREES with the op's direction, a live
+position probe (A23) wins - bot remove goes through if the bot
+answers despite a stale flag-0; bot add goes through if the bot is
+gone despite a stuck flag-1. The probe only runs on disagreement, so
+the common path costs nothing.
+
 ## In-core bridge spec amendment (2026-11-25, tracker note)
 
 docs-only pass, no code: the in-core module spec (docs/incore-bridge-spec.md)
