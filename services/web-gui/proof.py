@@ -720,6 +720,35 @@ def main():
         # --- 6b4b. the doctor sweep (self-diagnosis) ----------------------
         st, doc_, _ = http("GET", base + "/api/doctor")
         st, wv, _ = http("GET", base + "/api/overview")
+        # --- the operator console ---------------------------------------
+        st, rr1, _ = http("POST", base + "/api/mission",
+                          {"op": "raw", "raw": ".playerbots bot remove Ayla"})
+        check("the operator console sends a GM command verbatim",
+              rr1.get("ok") is True and rr1.get("kind") == "gm"
+              and rr1.get("line") == ".playerbots bot remove Ayla",
+              json.dumps(rr1)[:200])
+        st, ev2, _ = http("GET", base + "/api/events?after_id=0&limit=500")
+        rawlines = [x for x in (ev2.get("result") or {}).get("events", [])
+                    if x.get("raw_line") == ".playerbots bot remove Ayla"]
+        check("the raw GM line reached the tunnel verbatim",
+              bool(rawlines), "the raw line must appear in the events")
+        st, rr2, _ = http("POST", base + "/api/mission",
+                          {"op": "raw", "raw": "nc ?"})
+        check("raw without a bot and without a dot is refused",
+              rr2.get("ok") is False
+              and rr2.get("error", {}).get("code") == "bad_request",
+              json.dumps(rr2)[:160])
+        st, rr3, _ = http("POST", base + "/api/mission",
+                          {"op": "raw", "raw": "nc ?",
+                           "bot": "Gau"})
+        check("raw with a bot whispers it",
+              rr3.get("ok") is True and rr3.get("kind") == "whisper"
+              and rr3.get("bot") == "Gau", json.dumps(rr3)[:200])
+        aud = http("GET", base + "/api/audit?limit=200")[1]
+        kinds = [e.get("action") for e in aud.get("entries", [])]
+        check("operator-raw lines are audited",
+              "operator-raw" in kinds, str(kinds[:8]))
+
         # --- the map overlay -------------------------------------------
         st, mp, _ = http("GET", base + "/api/map")
         names = {t.get("toon"): t for t in mp.get("toons", [])}

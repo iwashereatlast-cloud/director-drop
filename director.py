@@ -2126,6 +2126,13 @@ def validate(order, bots):
         all_bots = census(online_only=False)
         if bot not in all_bots:
             return "SKIP %s: not in census" % bot
+        # the DB online flag is boot-reset/async (A5) and this build's
+        # writes lag minutes on BOTH edges (live 2026-11-27: bring Ayla
+        # online, ask to go offline 5s later -> 'already offline' while
+        # she stood in-game; and the flag sticks ON for logged-out
+        # bots). The GUI layer (web_gui api_mission) resolves flag/truth
+        # disagreement with ITS OWN probe data before the order lands
+        # here - validate keeps the plain census gate.
         if cmd.startswith("bot add") and all_bots[bot]["online"]:
             return "SKIP %s: already online" % bot
         if cmd.startswith("bot remove") and not all_bots[bot]["online"]:
