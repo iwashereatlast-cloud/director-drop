@@ -79,7 +79,9 @@ INSERT INTO acore_characters.character_queststatus VALUES
   (22, 153, 3, 0),   -- Locke: INCOMPLETE (rpg do quest 153 target, A9)
   (22, 25,  1, 1),   -- COMPLETE, not turned in
   (22, 36,  6, 1),   -- REWARDED
-  (20, 12,  5, 0);   -- Ayla: FAILED
+  (20, 12,  5, 0),
+  (20, 12,  1, 1),   -- Ayla: FAILED
+  (20, 55,  5, 0);   -- level-1 quest on a level-30 toon: unsigned underflow
 
 CREATE TABLE acore_playerbots.playerbots_account_links (
   id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER,
@@ -98,6 +100,7 @@ CREATE TABLE acore_world.quest_template (
   ID INTEGER PRIMARY KEY, LogTitle TEXT, QuestLevel INTEGER);
 INSERT INTO acore_world.quest_template VALUES
   (12, 'The Fargatome', 30),
+  (55, 'Kobold Camp Cleanup', 1),   -- the underflow pair (live 1690)
   (25, 'A Legend of the Fall', 26),
   (36, 'Brotherhood of Thieves', 12),
   (153, 'The Everlasting Mirage', 38);

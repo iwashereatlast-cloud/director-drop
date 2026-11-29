@@ -76,9 +76,31 @@ def assert_scope_toon(adapter, toon):
                         "disables this gate)" % (toon, ACCOUNT_PREFIX, WATCH_GUILD),
                         "out_of_scope")
 
-def assert_scope_account(account):
+def _resolve_account_scope(adapter, account):
+    """The account-scoped tools are TOON-FRIENDLY (live 2026-11-29, the
+    operator sweep: 'run every command on cecil' - account tools refused
+    the toon name with out_of_scope). If the param matches a character
+    name, resolve that character's account username instead."""
+    if not SCOPE:
+        return account
+    try:
+        out = adapter.run(
+            "SELECT a.username FROM acore_characters.characters c "
+            "JOIN acore_auth.account a ON a.id = c.account "
+            "WHERE LOWER(c.name) = LOWER('%s') LIMIT 1"
+            % _sqlq(account), 5)
+        if out and out.strip():
+            return out.strip().split("\t")[0].strip()
+    except Exception:
+        pass
+    return account
+
+
+def assert_scope_account(account, adapter=None):
     if not SCOPE:
         return
+    if adapter is not None:
+        account = _resolve_account_scope(adapter, account)
     a = account.lower()
     ok = any(p.lower().startswith(a) or a.startswith(p.lower())
              for p in (ACCOUNT_PREFIX, SHELL_ACCOUNT))
@@ -276,12 +298,16 @@ CATALOG = {
   },
 
   "get_quest_difficulty": {
+    # live 2026-11-29 (operator sweep, ERROR 1690): QuestLevel and level
+    # are UNSIGNED; their subtraction underflows on MySQL 8 (a level-60
+    # toon with level-1 quests) - CAST both to SIGNED at every use
     "sql": ("SELECT cqs.quest, qt.LogTitle, qt.QuestLevel, c.level, "
-            "qt.QuestLevel - c.level AS level_diff, cqs.status, "
-            "CASE WHEN qt.QuestLevel - c.level >= 4 THEN 'red' "
-            "WHEN qt.QuestLevel - c.level = 3 THEN 'orange' "
-            "WHEN qt.QuestLevel - c.level BETWEEN -2 AND 2 THEN 'yellow' "
-            "WHEN qt.QuestLevel - c.level BETWEEN -5 AND -3 THEN 'green' "
+            "CAST(qt.QuestLevel AS SIGNED) - CAST(c.level AS SIGNED) "
+            "AS level_diff, cqs.status, "
+            "CASE WHEN CAST(qt.QuestLevel AS SIGNED) - CAST(c.level AS SIGNED) >= 4 THEN 'red' "
+            "WHEN CAST(qt.QuestLevel AS SIGNED) - CAST(c.level AS SIGNED) = 3 THEN 'orange' "
+            "WHEN CAST(qt.QuestLevel AS SIGNED) - CAST(c.level AS SIGNED) BETWEEN -2 AND 2 THEN 'yellow' "
+            "WHEN CAST(qt.QuestLevel AS SIGNED) - CAST(c.level AS SIGNED) BETWEEN -5 AND -3 THEN 'green' "
             "ELSE 'gray' END AS band "
             "FROM acore_characters.character_queststatus cqs "
             "JOIN acore_characters.characters c "
@@ -674,7 +700,16 @@ def run_tool(adapter, tool, params):
         assert_scope_guild(values["guild"])
     for key in ("account", "account_like"):
         if key in values:
-            assert_scope_account(values[key].rstrip("%"))
+            # TOON-FRIENDLY: a param that names a character resolves to
+            # that character's account FIRST (live 2026-11-29: the
+            # operator runs every command on the toon) - the resolved
+            # account flows into BOTH the scope check and the SQL filter
+            raw = values[key]
+            core = raw.rstrip("%")
+            suffix = raw[len(core):]      # keep any '%' for the LIKE
+            resolved = _resolve_account_scope(adapter, core)
+            values[key] = resolved + suffix
+            assert_scope_account(resolved, adapter)
     sql = spec["sql"]
     for k, v in values.items():
         sql = sql.replace("{%s}" % k, v)

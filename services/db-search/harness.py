@@ -138,6 +138,21 @@ def main():
         check("quest difficulty: 153 red (+6), 25 gray (-6), 36 gray (-20)",
               band.get("153") == "red" and band.get("25") == "gray"
               and band.get("36") == "gray", band)
+        # the unsigned-underflow pair (live 2026-11-29, operator sweep:
+        # ERROR 1690 'BIGINT UNSIGNED value is out of range' on
+        # QuestLevel - level): Ayla (30) with quest 12 (level 1) -> -29
+        r = handle(adapter, {"tool": "get_quest_difficulty",
+                            "params": {"toon": "Ayla"}})
+        check("quest difficulty: the underflow pair stays in range (no ERROR 1690)",
+              r.get("ok") is True and r.get("rows") and
+              any(row[4] == "-29" for row in r["rows"]),
+              json.dumps(r)[:200])
+        # the account tools are TOON-FRIENDLY (live: running every
+        # command on 'cecil' -> out_of_scope on the account tools)
+        r = handle(adapter, {"tool": "get_wallets",
+                            "params": {"account": "Ayla"}})
+        check("account tools accept a TOON NAME (resolve the account)",
+              r.get("ok") is True and r.get("rows"), json.dumps(r)[:200])
         r = handle(adapter, {"tool": "get_skills", "params": {"toon": "Ayla"}})
         check("skills envelope", envelope_ok(r, "get_skills"))
         sk = {row[1]: row for row in r["rows"]}
