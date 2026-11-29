@@ -118,7 +118,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
 # The GUI's mission forms: ONLY these order shapes are ever built (the
 # client never supplies a free-form cmd); director's validate() is the
 # second wall either way.
-MISSION_OPS = ("travel", "farm", "walk", "vendor", "vendor_all", "state",
+MISSION_OPS = ("raw", "travel", "farm", "walk", "vendor", "vendor_all", "state",
                "standdown", "online", "offline", "leave", "disband",
                "status", "farmzone")
 MISSION_DEST_OPS = ("travel", "farm", "walk", "vendor")
@@ -888,6 +888,39 @@ def api_review():
             "new_actions": new_actions, "new_events": new_events}
 
 
+def api_raw_op(payload):
+    """The OPERATOR CONSOLE (ask 2026-11-27: 'a field to control Leo's
+    whispers - bypass all your stuff if it's not working'). An explicit
+    operator override: a '.'-command goes to Leo's session VERBATIM
+    (.playerbots bot remove Ayla, .tele ...); anything else is a plain
+    whisper to the named bot. No validate() rails - by design, the
+    operator IS the gate - but every line is audited as operator-raw.
+    Rails that stay: ONE line (no newlines), bounded length."""
+    raw = str(payload.get("raw", "")).strip()
+    bot = str(payload.get("bot", "")).strip()
+    if not raw or "\n" in raw or "\r" in raw or len(raw) > 300:
+        return {"ok": False, "queried_at": _now(),
+                "error": {"code": "bad_request",
+                          "message": "raw: one line, max 300 chars"}}
+    if raw.startswith("."):
+        r = tunnel_call("send_command", {"bot": LEO, "cmd": raw})
+        _audit("operator-raw", "GM: %s" % raw)
+        return {"ok": bool(r.get("ok")), "queried_at": _now(),
+                "kind": "gm", "line": raw,
+                "result": r.get("result") or r}
+    if not re.fullmatch(r"[A-Za-z]+", bot):
+        return {"ok": False, "queried_at": _now(),
+                "error": {"code": "bad_request",
+                          "message": "raw: a '.'-command goes verbatim; "
+                                     "anything else needs a bot to "
+                                     "whisper to"}}
+    r = tunnel_call("send_command", {"bot": bot, "cmd": raw})
+    _audit("operator-raw", "whisper %s: %s" % (bot, raw))
+    return {"ok": bool(r.get("ok")), "queried_at": _now(),
+            "kind": "whisper", "bot": bot, "line": raw,
+            "result": r.get("result") or r}
+
+
 def api_doctor():
     """One sweep of every subsystem the dashboard depends on, each timed,
     each PASS/FAIL with its real error string - the operator pastes ONE
@@ -985,7 +1018,7 @@ def api_doctor():
     return {"ok": True, "queried_at": _now(), "rows": rows, "text": text}
 
 
-def api_mission(bot, op, dest):
+def api_mission(bot, op, dest, payload=None):
     """Submit ONE mission order through director's rails (submit_orders).
     The GUI only builds the five templated shapes; validate() re-checks
     everything (destination resolution, census, lease, whitelist)."""
@@ -994,6 +1027,10 @@ def api_mission(bot, op, dest):
                 "error": {"code": "bad_request",
                           "message": "op must be one of %s" %
                                      ", ".join(MISSION_OPS)}}
+    if op == "raw":
+        # the operator console: no bot required (a '.'-command is Leo's
+        # own line); api_raw_op applies its own rails
+        return api_raw_op(payload or {})
     if not isinstance(bot, str) or not __import__("re").fullmatch(r"[A-Za-z]+", bot):
         return {"ok": False, "queried_at": _now(),
                 "error": {"code": "bad_request",
@@ -1261,10 +1298,42 @@ def api_mission(bot, op, dest):
         # no-GM-needed way a bot drops its party/raid; validate() checks
         # census/whitelist as always)
         orders = [{"bot": bot, "cmd": "leave"}]
+    elif op == "raw":
+        return api_raw_op(payload or {})
     elif op in ("online", "offline"):
         # master commands (.playerbots bot add/remove) - validate() checks
         # the census state itself (refuses add-if-online / remove-if-offline)
         cmd = "bot add" if op == "online" else "bot remove"
+        # TRUTH OVER FLAG, offline direction (live 2026-11-27: bring Ayla
+        # online, ask to go offline 5s later -> 'already offline' while
+        # she stood in-game - this build's DB flag lags minutes behind a
+        # login). If the flag would refuse the remove but the probe truth
+        # says the bot is LIVE, send the master command directly, bypassing
+        # validate's census gate, with the override on the audit record.
+        if op == "offline" and bot != "ALL":
+            cen = db_call("get_online_census", {"account_like": CENSUS})
+            flag = None
+            for r0 in (cen.get("rows") or []):
+                if r0[0] == bot:
+                    flag = str(r0[6]) == "1"
+                    break
+            tr = api_truth(cen)
+            # ONLY the disagreement: flag says OFFLINE but the probe truth
+            # says LIVE (the DB flag lags behind a login on this build).
+            # flag=online goes through validate's normal gate.
+            if flag is False and \
+                    (tr.get("truth") or {}).get(bot, {}).get("state") == "live":
+                line = ".playerbots bot remove %s" % bot
+                r = tunnel_call("send_command", {"bot": LEO, "cmd": line})
+                okk = bool(r.get("ok"))
+                _audit("mission", "%s offline (truth override: probe "
+                       "answered, DB flag lagged) -> %s"
+                       % (bot, (r.get("result") or {}).get("line", "?")))
+                _receipt_note(bot, line, "sent" if okk else "failed")
+                return {"ok": okk, "queried_at": _now(),
+                        "note": "truth override: the probe truth said "
+                                "live, the DB flag lagged - sent directly",
+                        "result": r.get("result") or r}
         orders = [{"bot": bot, "cmd": cmd}]
     else:                                          # standdown (nc doctrine)
         orders = [{"bot": bot, "cmd": "nc -new rpg,-grind,-quest,-gather,-follow"}]
@@ -1451,6 +1520,15 @@ letter-spacing:.06em;color:var(--dim);margin-bottom:6px}
       <p class="note">every toon's LAST-KNOWN position from the probe store
       (a dot is the last probe answer, not a live GPS - the title shows its
       age). Zone names are approximate reference points.</p>
+      <p class="note" style="margin:8px 0 2px 0">OPERATOR CONSOLE - a
+      '.'-command runs from Leo's session VERBATIM, bypassing every gate;
+      anything else is whispered to the bot named here. Always audited.</p>
+      <input id="raw-bot" placeholder="bot name (for whispers only)"
+        style="max-width:180px">
+      <input id="raw-in" placeholder=".playerbots bot remove Ayla"
+        style="max-width:420px">
+      <button id="raw-send" class="warn">send raw</button>
+      <span id="raw-out" class="note"></span>
       <select id="map-cont"><option value="0">Eastern Kingdoms</option>
       <option value="1">Kalimdor</option></select>
       <select id="map-zone"><option value="">whole continent</option></select>
@@ -1880,6 +1958,11 @@ async function loadMap(){
   mapData=m; fillZones(); drawMap();
 }
 $('map-refresh').onclick=loadMap;
+$('raw-send').onclick=async()=>{
+  const r=await jpost('/api/mission',{op:'raw',raw:$('raw-in').value,bot:$('raw-bot').value});
+  $('raw-out').textContent=r.ok?('sent: '+(r.line||'')):('REFUSED: '+((r.error||{}).message||'?'));
+  setTimeout(loadOverview,1500);
+};
 $('map-cont').onchange=()=>{ fillZones(); if(mapData) drawMap(); };
 $('map-zone').onchange=()=>{ if(mapData) drawMap(); };
 function fillZones(){
@@ -2150,7 +2233,8 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/live":
             resp = api_live(req.get("bot"), req.get("query"))
         elif self.path == "/api/mission":
-            resp = api_mission(req.get("bot"), req.get("op"), req.get("dest"))
+            resp = api_mission(req.get("bot"), req.get("op"),
+                               req.get("dest"), req)
         elif self.path == "/api/handplay":
             resp = api_handplay_set(req.get("toon"), req.get("on") is True)
         elif self.path == "/api/review":
