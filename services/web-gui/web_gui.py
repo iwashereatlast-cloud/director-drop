@@ -457,6 +457,28 @@ def _position_loop():
         time.sleep(max(30.0, POS_POLL))
 
 
+# the LEVEL TRACKER store (operator 2026-11-30: 'shows how close they
+# are to leveling - 88% (88,000 of 100,000xp)'): polled from the DB
+# once a minute by the background thread below; the table renders it.
+LEVELS = {}
+
+def _level_tracker():
+    while True:
+        try:
+            r = db_call("get_level_progress", {"account": CENSUS})
+            if r.get("ok"):
+                with POSITIONS_LOCK:      # reuse the shared lock
+                    for row in r.get("rows", []):
+                        LEVELS[row[0]] = {"level": row[1], "xp": row[2],
+                                          "next": row[3], "pct": row[4]}
+        except Exception:
+            pass           # next cycle retries; the doctor reports the tool
+        time.sleep(60)
+
+
+threading.Thread(target=_level_tracker, daemon=True).start()
+
+
 # last send/receipt per toon, fed by api_mission: a reply-matched command
 # is proof of life; the DB flag alone is only a hint (A5)
 RECEIPTS = {}
@@ -563,6 +585,7 @@ def api_overview():
            "handplay": api_handplay(),
            "states": dict(STATES),
            "positions": api_positions(),
+           "levels": dict(LEVELS),
            "progress": db_call("get_leveling_progress",
                                {"account": CENSUS}),
            "wallets": db_call("get_wallets", {"account": CENSUS}),
@@ -1460,7 +1483,7 @@ letter-spacing:.06em;color:var(--dim);margin-bottom:6px}
     <h2>Bots &mdash; census + groups + missions</h2>
     <p class="note">DB rows are last-flushed values (A3/A5 staleness). &ldquo;live&rdquo; asks chat-tunnel <code>inspect</code> for the position right now (offline truth is db-search). The group badge is Leo's group; &ldquo;group&rdquo; checks any toon's own party/raid. <b>Click a toon's name to give them a mission.</b></p>
     <table id="bots"><thead><tr>
-      <th>toon</th><th>account</th><th>lvl</th><th>class</th><th>map</th><th>zone</th><th>online (DB)</th><th>guild</th><th>group</th><th>mission</th><th>xp/hr</th><th>bags</th><th></th>
+      <th>toon</th><th>account</th><th>lvl</th><th>class</th><th>map</th><th>zone</th><th>online (DB)</th><th>guild</th><th>group</th><th>mission</th><th>xp/hr</th><th>lvl%</th><th>bags</th><th></th>
     </tr></thead><tbody></tbody></table>
     <div id="warnings" style="margin:6px 0"></div>
     <div id="toon-modal" class="modal" style="display:none"><div class="box" id="toon-modal-box"></div></div>
@@ -1562,6 +1585,17 @@ async function loadOverview(){
   return '<span class="off">&mdash;</span>';
 };
 let bagsData={};
+function lvlPctCell(name){
+  // the level tracker (operator 2026-11-30): progress toward the next
+  // level, from the once-a-minute DB poll
+  const l=(((overview||{}).levels)||{})[name];
+  if(!l) return '<td class="off" title="no level data yet (the tracker polls the DB once a minute)">?</td>';
+  const pct=parseFloat(l.pct)||0;
+  const cls=(pct>=90)?'on':(pct>=50)?'pending':'off';
+  return '<td class="'+cls+'" title="'+esc(String(l.xp))+' of '+esc(String(l.next))
+    +' xp toward level '+esc(String(l.level+1))+' - the DB is the last save">'
+    +esc(l.pct)+'%</td>';
+}
 function bagsCell(name){
   const b=bagsData[name];
   if(!b) return '<td class="off" title="no bag data yet - the bag scan feeds this every 30s; a persistent ? means the scan is failing (see the warning line above the table)">?</td>';
@@ -1587,6 +1621,7 @@ const row=(r)=>'<tr><td><a href="#" class="toonlink" data-name="'+esc(r[0])+'">'
     +onlineCell(r[0], String(r[6]))+'<td>'+esc(r[7]||'')+'</td>'
     +'<td>'+badge(r[0])+'</td><td>'+mbadge(r[0])+'</td>'
     +'<td>'+esc(xphr(r[0])!==null?Math.round(xphr(r[0])):'')+'</td>'
+    +lvlPctCell(r[0])
     +bagsCell(r[0])
     +'<td><button data-name="'+esc(r[0])+'" class="livebtn">live</button> <button data-name="'+esc(r[0])+'" class="grpbtn">group</button></td></tr>';
   if((o.leo_char||{}).ok && (o.leo_char.rows||[]).length){
@@ -1647,6 +1682,9 @@ async function openModal(name){
     +'<div class="meta">account '+esc((w&&w[1])||'?')+' &middot; lvl '+esc((w&&w[2])||'?')
     +' &middot; '+(gold(name)/10000).toFixed(1)+'g'
     +(x!==null?' &middot; '+Math.round(x)+' xp/hr':'')
+    +(((overview||{}).levels||{})[name]?' &middot; '
+      +esc((((overview||{}).levels||{})[name]).pct)+'% to lvl '
+      +esc(String((((overview||{}).levels||{})[name]).level+1)):'')
     +(m?' &middot; <b>'+esc(MVERBS[m.kind]||m.kind)+' '+esc(m.name)+'</b>':'')
     +'</div>'
     +'<div id="handplay-row" style="margin:6px 0"></div>'

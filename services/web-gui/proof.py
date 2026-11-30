@@ -733,6 +733,21 @@ def main():
         st, ov, _ = http("GET", base + "/api/overview")
         check("the overview exposes leo's name (the modal special-case)",
               ov.get("leo_name") == "Leo", str(ov.get("leo_name")))
+        # the LEVEL TRACKER (operator 2026-11-30): the 60s DB poll fills
+        # overview.levels; Ayla is 41% toward level 31
+        def _lvl():
+            st, o2, _ = http("GET", base + "/api/overview")
+            return (o2.get("levels") or {}).get("Ayla", {}).get("pct") == "41.0" and o2
+        ov2 = None
+        import time as _t
+        for _ in range(15):
+            r = _lvl()
+            if r:
+                ov2 = r
+                break
+            _t.sleep(1)
+        check("the level tracker fills from the 60s DB poll (Ayla 41% to lvl 31)",
+              bool(ov2), json.dumps((ov or {}).get("levels", {}))[:160])
         # NOTE: the truth-cell special case (Leo's truth = the session
         # state, unit-proven: api_truth({'rows': [['Leo', ...]]}) fires
         # only when Leo's row is in the GUI census. In THIS fixture Leo

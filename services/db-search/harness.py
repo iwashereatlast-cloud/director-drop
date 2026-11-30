@@ -153,6 +153,16 @@ def main():
                             "params": {"account": "Ayla"}})
         check("account tools accept a TOON NAME (resolve the account)",
               r.get("ok") is True and r.get("rows"), json.dumps(r)[:200])
+        # the LEVEL TRACKER (operator 2026-11-30): Ayla lvl 30, xp 4100,
+        # next level needs 10000 -> 41.0%
+        r = handle(adapter, {"tool": "get_level_progress",
+                            "params": {"account": "i_was_here"}})
+        lp = {row[0]: row for row in r.get("rows", [])}
+        check("level progress: Ayla is 41% toward level 31",
+              r.get("ok") is True
+              and lp.get("Ayla", ["", "", "", "", ""])[4] == "41.0"
+              and lp.get("Ayla", ["", "", "", ""])[3] == "10000",
+              json.dumps(r)[:200])
         r = handle(adapter, {"tool": "get_skills", "params": {"toon": "Ayla"}})
         check("skills envelope", envelope_ok(r, "get_skills"))
         sk = {row[1]: row for row in r["rows"]}

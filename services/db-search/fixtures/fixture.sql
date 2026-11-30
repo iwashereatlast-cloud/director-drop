@@ -109,6 +109,12 @@ CREATE TABLE acore_characters.character_inventory (
   guid INTEGER, bag INTEGER, slot INTEGER, item INTEGER);
 CREATE TABLE acore_characters.item_instance (
   guid INTEGER PRIMARY KEY, itemEntry INTEGER);
+CREATE TABLE acore_world.player_xp_for_level (
+  lvl INTEGER PRIMARY KEY, xp INTEGER);
+INSERT INTO acore_world.player_xp_for_level VALUES
+  (30, 10000), (28, 9100), (32, 10900), (60, 185000),
+  (42, 15600), (40, 14800), (35, 12400), (56, 165000),
+  (11, 3800), (2, 400), (1, 200), (80, 0);
 CREATE TABLE acore_world.item_template (
   entry INTEGER PRIMARY KEY, name TEXT, Quality INTEGER,
   ItemLevel INTEGER, RequiredLevel INTEGER, ContainerSlots INTEGER,

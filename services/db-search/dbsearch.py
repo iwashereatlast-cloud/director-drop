@@ -262,6 +262,30 @@ CATALOG = {
     "fill": lambda p: {"toon": _p("get_equipped_gear", p, "toon")},
   },
 
+  "get_level_progress": {
+    # the LEVEL TRACKER (operator 2026-11-30: 'shows how close they
+    # are to leveling - e.g. 88% (88,000 of 100,000xp) towards the
+    # next level'). pct = characters.xp / player_xp_for_level(lvl).
+    # UNPROVEN UNTIL LIVE-TESTED per the operator rule - the live
+    # hand-off: run it on serverpc; needs the acore_world
+    # player_xp_for_level grant.
+    "sql": ("SELECT c.name, c.level, c.xp, "
+            "COALESCE(px.xp, 0) AS next_level_xp, "
+            "CASE WHEN COALESCE(px.xp, 0) = 0 THEN 0 "
+            "ELSE ROUND(100.0 * c.xp / px.xp, 1) END AS pct, c.online "
+            "FROM acore_characters.characters c "
+            "JOIN acore_auth.account a ON a.id = c.account "
+            "LEFT JOIN acore_world.player_xp_for_level px ON px.lvl = c.level "
+            "WHERE LOWER(a.username) LIKE LOWER('{account}%') "
+            "ORDER BY pct DESC, c.name"),
+    "params": {"account": "required - account name prefix or a toon name (resolved)"},
+    "timeout": 10,
+    "can": "per-toon progress toward the next level: current xp, the xp the next level needs, and the percentage (88% = 88,000 of 100,000)",
+    "cannot": "live in-flight xp (the DB is the last save), when a level-up will actually land (quest turn-ins and kills move it mid-save)",
+    "caveat": "xp flushes with the character save - a toon mid-grind can be further along than this shows; max-level toons read 0% (no next level).",
+    "fill": lambda p: {"account": _p("get_level_progress", p, "account")},
+  },
+
   "get_leveling_progress": {
     "sql": ("SELECT c.name, c.level, c.xp, c.leveltime, c.totaltime, "
             "c.logout_time, c.online, "
