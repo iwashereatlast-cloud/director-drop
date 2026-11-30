@@ -582,9 +582,11 @@ def main():
                          daemon=True).start()
         st, sgr, _ = http("POST", base + "/api/mission",
                           {"bot": "Ayla", "op": "state", "dest": "grind"})
-        check("state grind sends the botcmd preset verbatim",
+        check("state grind sends the botcmd preset verbatim (RE-MARKED "
+              "2026-11-30: grind REMOVES the rpg engine, operator: "
+              "'grind = nc -new rpg,+grind,-follow')",
               sgr.get("ok") is True and len(sgr.get("results", [])) == 1
-              and "+grind,-quest,-gather,-follow" in
+              and "-new rpg,+grind,-follow" in
               sgr.get("results", [{}])[0].get("detail", ""),
               json.dumps(sgr)[:200])
         st, sga, _ = http("POST", base + "/api/mission",
@@ -768,25 +770,36 @@ def main():
         check("operator-raw lines are audited",
               "operator-raw" in kinds, str(kinds[:8]))
 
-        # --- the map overlay -------------------------------------------
+        # --- the cockpit modal (map REMOVED per the operator directive
+        # 2026-11-29: 'kill the map function entirely') -----------------
         st, mp, _ = http("GET", base + "/api/map")
-        names = {t.get("toon"): t for t in mp.get("toons", [])}
-        zones = mp.get("zones") or {}
-        bounds = mp.get("bounds") or {}
-        check("the map endpoint answers with positions + zone refs",
-              mp.get("ok") is True
-              and ("0" in zones or 0 in zones)
-              and ("0" in bounds or 0 in bounds)
-              and names.get("Ayla", {}).get("zone") == "Stranglethorn Vale"
-              and isinstance(names.get("Ayla", {}).get("x"), float),
-              json.dumps(mp.get("toons", []))[:200])
+        check("the map is GONE (operator directive)",
+              mp.get("ok") is False or "error" in mp, json.dumps(mp)[:120])
         req = urllib.request.Request(base + "/")
         with urllib.request.urlopen(req, timeout=30) as r:
             pg = r.read().decode()
-        check("the page ships the map tab + canvas",
-              "tab-map" in pg and "map-canvas" in pg
-              and "Eastern Kingdoms" in pg,
-              "the served page must carry the map tab")
+        check("the page ships the cockpit modal (raw console + chat + leo channels)",
+              "modal-raw" in pg and "modal-feed" in pg
+              and "chan-guild" in pg and "chan-raid" in pg
+              and "chan-party" in pg and "chan-say" in pg
+              and "tab-map" not in pg,
+              "the served page must carry the cockpit modal and no map tab")
+        # LEO's channel console: raw lines go to the channel verbatim
+        st, ch, _ = http("POST", base + "/api/mission",
+                         {"op": "raw", "raw": "forms up",
+                          "channel": "guild"})
+        check("leo's channel console sends the channel line verbatim",
+              ch.get("ok") is True and ch.get("kind") == "channel"
+              and ch.get("line") == "/g forms up", json.dumps(ch)[:200])
+        st, ev3, _ = http("GET", base + "/api/events?after_id=0&limit=500")
+        chanlines = [x for x in (ev3.get("result") or {}).get("events", [])
+                     if x.get("raw_line") == "/g forms up"]
+        check("the channel line reached the tunnel verbatim",
+              bool(chanlines), "the /g line must appear in the events")
+        # the probe-noise filter markup ships
+        check("the feed ships the probe-noise toggle",
+              "feed-probes" in pg and "show probe traffic" in pg,
+              "the probe filter must be on the page")
         check("the world liveness signal reads the heartbeat (verdict up)",
               (wv.get("world") or {}).get("state") == "up"
               and (wv.get("world") or {}).get("uptime_s") == 5400,

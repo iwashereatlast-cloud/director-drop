@@ -285,7 +285,7 @@ def main():
             director.census(online_only=False))
         check("recipes sweep: leveling loads travel + grind orders",
               "RECIPE level_in_zone" in r5 and "travel <the zone's table destination>" in r5
-              and "nc +new rpg,+grind,-quest,-gather,-follow" in r5, r5[:300])
+              and "nc -new rpg,+grind,-follow" in r5, r5[:300])
         dig = director.run_queries(
             [{"query": "dest", "bot": "Gau", "name": "Booty Bay"}],
             director.census(online_only=False))
