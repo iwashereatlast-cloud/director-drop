@@ -778,6 +778,10 @@ def main():
         req = urllib.request.Request(base + "/")
         with urllib.request.urlopen(req, timeout=30) as r:
             pg = r.read().decode()
+        check("the modal mirror renders from the SHARED stream (main feed + name filter, no separate fetch)",
+              "feedBuf" in pg and "modalFeedRender" in pg
+              and "modalFeedLoad" not in pg,
+              "the mirror must be the main window with a filter, not its own fetch")
         check("the page ships the cockpit modal (raw console + chat + leo channels)",
               "modal-raw" in pg and "modal-feed" in pg
               and "chan-guild" in pg and "chan-raid" in pg

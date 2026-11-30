@@ -1615,19 +1615,25 @@ const row=(r)=>'<tr><td><a href="#" class="toonlink" data-name="'+esc(r[0])+'">'
 }
 
 // ---- toon modal: identity + grouped actions (director's rails) --------
-async function modalFeedLoad(name){
-  let ev; try{ ev=await jget('/api/events?after_id=0&limit=200'); }catch(e){ return; }
-  const rows=((ev.result||{}).events||[]).filter(x=>{
-    if((x.raw_line||'').startsWith('.playerbots inspect'))return false;  // probe noise
+function modalFeedRender(){
+  // THE MIRROR (operator 2026-11-30): the main chat window with a name
+  // filter - renders the SHARED stream (feedBuf), never its own fetch.
+  // An empty stream says so honestly; nothing fails silently.
+  const name=selToon;
+  const el=$('modal-feed'); if(!el||!name) return;
+  const rows=feedBuf.filter(x=>{
+    if(isProbeNoise(x))return false;             // probe machinery
     const t=x.target||'', snd=x.sender||'';
     return t===name||snd===name;
   }).slice(-60);
-  const el=$('modal-feed'); if(!el)return;
   el.innerHTML=rows.length?rows.map(x=>{
     const dir=x.direction==='sent'?'&gt;':'&lt;';
     const who=esc(x.direction==='sent'?(x.target||''):(x.sender||''));
-    return '<div>'+esc((x.ts||'').slice(11,19))+' '+dir+' '+who+': '+esc(x.command||'')+'</div>';
-  }).join(''):'<div class="note">no traffic yet</div>';
+    return '<div>'+esc((x.ts||'').slice(11,19))+' '+dir+' '+who+': '
+      +esc(x.command||'')+'</div>';
+  }).join(''):(feedBuf.length
+    ? '<div class="note">no traffic with this toon in the recent stream</div>'
+    : '<div class="note">the chat stream has not loaded yet</div>');
   el.scrollTop=el.scrollHeight;
 }
 async function openModal(name){
@@ -1750,8 +1756,8 @@ async function openModal(name){
     });});
   // the modal chat: that toon's recent traffic, live (2.5s refresh)
   if(window._modalFeedTimer){clearInterval(window._modalFeedTimer);}
-  modalFeedLoad(name);
-  window._modalFeedTimer=setInterval(()=>{ if(selToon===name) modalFeedLoad(name); },2500);
+  modalFeedRender();
+  window._modalFeedTimer=setInterval(()=>{ if(selToon===name) modalFeedRender(); },2500);
   const lbs=$('op-leo-session');
   if(lbs){lbs.onclick=async()=>{
     const r=await jpost('/api/leo',{action:((overview||{}).leo_active?'stop':'start')});
@@ -1865,7 +1871,13 @@ let feedShowProbes=false;   // probe noise hidden by default (operator 2026-11-2
 function isProbeNoise(ev){
   return (ev.raw_line||'').startsWith('.playerbots inspect');
 }
+const feedBuf=[];   // the shared stream: the main feed AND the modal
+                   // mirror render from the SAME buffer (operator
+                   // 2026-11-30: 'basically just the main chat window
+                   // with a filter on it' - one stream, two views)
 function addEvent(ev){
+  feedBuf.push(ev); while(feedBuf.length>400) feedBuf.shift();
+  if(typeof selToon==='string'&&selToon) modalFeedRender();
   if(isProbeNoise(ev)&&!feedShowProbes) return;
   const f=$('feed');
   const div=document.createElement('div'); div.className='ev';
