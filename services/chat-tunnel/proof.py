@@ -154,6 +154,14 @@ class Tunnel:
             self.proc.kill()
 
 
+def s_channel_lines(t):
+    # '/'-commands pass VERBATIM (the operator's Leo-channel console:
+    # /g /raid /p /s lines must not be wrapped in a whisper)
+    r = t.call("send_command", {"bot": "Ayla", "cmd": "/g raid forms up"})
+    check(r["ok"] and r["result"]["line"] == "/g raid forms up",
+          "a /-command must pass verbatim (Leo's channel lines): %r" % r)
+
+
 def s_perbot_queue(t):
     # 1. a second command for the same bot QUEUES: it does not create a
     # second live pending (no bind-steal), and it sends after the first
@@ -560,6 +568,7 @@ def s_inspect(t):
 
 SCENARIOS = [
     ("basic - reply binds to its own correlation_id", s_basic),
+    ("channel - /-commands pass verbatim", s_channel_lines),
     ("interleaved - per-bot binding, out-of-order replies", s_interleaved),
     ("garbled - junk lines never consume a match", s_garbled),
     ("late - past-window reply never falsely binds", s_late),

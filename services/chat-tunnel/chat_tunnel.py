@@ -112,7 +112,10 @@ NEW_EVENT = threading.Condition()
 
 
 def order_line(bot, cmd):
-    if cmd.startswith("."):
+    # '.'-commands (GM, from Leo's session) and '/'-commands (channel
+    # lines: /g /raid /p /s - the operator's Leo-channel console) pass
+    # VERBATIM
+    if cmd.startswith(".") or cmd.startswith("/"):
         return cmd
     if any(cmd == mc or cmd.startswith(mc + " ") for mc in MASTER_CMDS):
         return ".playerbots %s %s" % (cmd, bot)
