@@ -759,6 +759,20 @@ def main():
         # 2026-11-29 shows his row), so the special case fires there.
         # The refusal pin above covers the product behavior here.
 
+        # --- the per-bot MAINTENANCE command ----------------------------
+        http("POST", base + "/api/abort")
+        st, mn, _ = http("POST", base + "/api/mission",
+                         {"bot": "Ayla", "op": "maintenance"})
+        check("maintenance whispers the upkeep command to the bot",
+              mn.get("ok") is True and
+              any(r.get("cmd") == "maintenance"
+                  for r in mn.get("results", [])), json.dumps(mn)[:200])
+        st, ev4, _ = http("GET", base + "/api/events?after_id=0&limit=500")
+        mlines = [x for x in (ev4.get("result") or {}).get("events", [])
+                  if x.get("raw_line") == "/w Ayla maintenance"]
+        check("the maintenance whisper reached the tunnel",
+              bool(mlines), "the /w Ayla maintenance line must appear")
+
         # --- the operator ABORT (the lockup killer) ---------------------
         st, ab, _ = http("POST", base + "/api/mission",
                          {"op": "raw", "raw": "ping no reply expected",
