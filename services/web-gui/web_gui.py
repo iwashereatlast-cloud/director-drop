@@ -1251,13 +1251,13 @@ def api_mission(bot, op, dest, payload=None):
                 "error": {"code": "bad_request",
                           "message": "state preset must be one of %s"
                                      % ", ".join(STATE_PRESETS)}}
-        # THE OPERATOR'S VERIFY LOOP (2026-11-24, verbatim): 'I send NC
-        # ?, read what it sends back, decide if its missing something, if
-        # it is I send the command THEN I DO A NC ? AGAIN TO CONFIRM.'
-        # Readback -> apply -> readback; both readbacks are shown in the
-        # response. A preset whose after-readback does not confirm is
-        # UNCONFIRMED, never sent-and-working.
-        before = d.ask_bot(bot, "nc ?", wait=3)
+        # THE OPERATOR'S ARCHITECTURE (2026-12-01, replacing the 2026-11-24
+        # readback->apply->readback loop that cost 10+ seconds per press):
+        # 'when a bot is issued a command set it as a STATE, then every
+        # 5 min ping nc ? and confirm the state matches' - the press SENDS
+        # (the whisper's reply-matching proves delivery); VERIFICATION is
+        # the keeper's periodic job, not per-press ceremony.
+        before = None
         # multi-whisper presets are paced (back-to-back commands to the
         # same bot get dropped by the client)
         paced = []
@@ -1271,34 +1271,27 @@ def api_mission(bot, op, dest, payload=None):
                               "detail": str(e)})
             if len(STATE_PRESETS[preset]) > 1:
                 time.sleep(5)
-        time.sleep(2)
-        after = d.ask_bot(bot, "nc ?", wait=5)
         sent = bool(paced) and all(r.get("status") in ("started", "sent")
                                    for r in paced)
-        confirmed = after and any(w.lower() in after.lower()
-                                  for w in PRESET_MARKERS.get(preset, []))
-        ok = sent and bool(confirmed)
         for r in paced:
             _receipt_note(r.get("bot", bot), r.get("detail", ""),
                           r.get("status", "unknown"))
         if sent:
             _state_set(bot, preset)
-        _audit("mission", "%s state %s -> sent=%s confirmed=%s (before: %s; "
-               "after: %s)"
-               % (bot, preset, sent, bool(confirmed), (before or "?")[:80],
-                  (after or "?")[:80]))
-        detail = ("sent and nc ? CONFIRMS the strategy" if confirmed else
-                  ("sent but nc ? did not confirm (after: %s)"
-                   % ((after or "no answer")[:120]) if sent else
-                   "not sent - see the per-order results"))
-        return {"ok": ok, "queried_at": _now(),
+        _audit("mission", "%s state %s -> sent=%s (the keeper verifies "
+               "periodically)" % (bot, preset, sent))
+        detail = ("sent - the state keeper verifies it on its 5-minute "
+                  "rounds" if sent else
+                  "not sent - see the per-order results")
+        return {"ok": sent, "queried_at": _now(),
                 "result": {"bot": bot, "status":
-                           "confirmed" if ok else "unconfirmed",
+                           "sent" if sent else "unconfirmed",
                            "detail": detail},
                 "results": paced,
-                "verify": {"before": before or "no answer",
-                           "after": after or "no answer",
-                           "confirmed": bool(confirmed)}}
+                "verify": "the state keeper verifies every 5 min "
+                          "(operator 2026-12-01: the press sends; the "
+                          "keeper confirms - no more per-press "
+                          "readback ceremony)"}
     elif op == "disband":
         # Leo's whole group, via the proven rails: a 'group remove' order
         # per current member (validate() rewrites bots to the plain
