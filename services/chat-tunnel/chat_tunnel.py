@@ -326,10 +326,25 @@ def sweep_timeouts(conn, t):
         " AND status='pending' AND ts < ?", (t - WINDOW,))
 
 
+_MARKUP_RE = re.compile(
+    r"\|c[0-9a-fA-F]{8}|\|r|\|h|\|H[^|]*?\|h")
+
+
+def clean_markup(text):
+    """Strip WoW chat markup for the DISPLAY field: |cffRRGGBB colors,
+    |r resets, |h hyperlink bookends, |Hitem...|h links. The raw wire
+    line is kept verbatim in raw_line (live 2026-12-01: a 'who
+    herbalism' reply read '295|h/|h300' to the operator)."""
+    if not text:
+        return text
+    return re.sub(r"\s+", " ", _MARKUP_RE.sub("", text)).strip()
+
+
 def match_reply(sender, channel, text, raw_line, t):
     """Bind a reply to the exact command that triggered it: same bot (sender)
     + inside the reply window, OLDEST pending command first. A garbled or
     out-of-window line never consumes a pending command."""
+    text = clean_markup(text)
     with closing(db()) as conn, conn:
         sweep_timeouts(conn, t)
         if channel == "whisper":

@@ -154,6 +154,18 @@ class Tunnel:
             self.proc.kill()
 
 
+def s_markup(t):
+    # WoW's own chat markup (|cffRRGGBB colors, |h link bookends) must
+    # be stripped from the DISPLAY text; raw_line keeps the wire form
+    cid = t.send("Ayla", "who herbalism")
+    t.reply("Ayla", "herbalism |h|cff00ff00295|h|cffffffff/|h"
+            "|cff00ff00300|h|cffffffff , (|cffb04040Felwood|r), playing with Leo")
+    r = t.wait_for(lambda: t.get_reply(cid)["reply"], 5, "markup reply to bind")
+    check(r["command"] ==
+          "herbalism 295/300 , (Felwood), playing with Leo",
+          "markup must be stripped for display: %r" % r["command"])
+
+
 def s_abort(t):
     # THE OPERATOR ABORT: a pending (unanswered) send holds the bot's
     # queue slot; abort_all_pendings releases it, and the next send is
@@ -583,6 +595,7 @@ SCENARIOS = [
     ("basic - reply binds to its own correlation_id", s_basic),
     ("channel - /-commands pass verbatim", s_channel_lines),
     ("abort - the operator abort releases stuck pendings", s_abort),
+    ("markup - WoW color/link codes stripped from display text", s_markup),
     ("interleaved - per-bot binding, out-of-order replies", s_interleaved),
     ("garbled - junk lines never consume a match", s_garbled),
     ("late - past-window reply never falsely binds", s_late),
