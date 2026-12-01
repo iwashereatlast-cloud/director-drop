@@ -26,7 +26,7 @@ Env:  CHAT_TUNNEL_LOG /tmp/leo.log     log to tail
       CHAT_TUNNEL_WINDOW 30           reply window, seconds
       CHAT_TUNNEL_RETENTION 86400     events older than this are purged
       CHAT_TUNNEL_PURGE_EVERY 60      purge/timing sweep cadence, seconds
-      CHAT_TUNNEL_PACE 1.0           min seconds between FIFO writes (whisper
+      CHAT_TUNNEL_PACE 0.15          min seconds between FIFO writes (whisper
                                      throttle: bursts get dropped in-game)
       CHAT_TUNNEL_MAX_ROWS 100000     hard row cap (oldest purged first)
       CHAT_TUNNEL_DB <repo>/services/chat-tunnel/tunnel.db
@@ -59,13 +59,19 @@ WINDOW = float(os.environ.get("CHAT_TUNNEL_WINDOW", "30"))
 # live pending per bot: a new command waits in a per-bot FIFO until the
 # pending matches or its TTM timeout sweeps it - a reply therefore binds
 # to THE pending by construction.
+# PERBOT stays 1 (the speed pass tried 2 and the #160-starvation pin
+# caught it: two live pendings on one bot re-open the reply-bind steal
+# class - the whisper + its confirm serializing is the PRICE of the
+# steal-proof binding, kept)
 PERBOT_PENDING = max(1, int(os.environ.get("CHAT_TUNNEL_PERBOT_PENDING", "1")))
-QUEUE_TIMEOUT = float(os.environ.get("CHAT_TUNNEL_QUEUE_TIMEOUT", "25"))
+QUEUE_TIMEOUT = float(os.environ.get("CHAT_TUNNEL_QUEUE_TIMEOUT", "10"))
 RETENTION = float(os.environ.get("CHAT_TUNNEL_RETENTION", str(24 * 3600)))
 PURGE_EVERY = float(os.environ.get("CHAT_TUNNEL_PURGE_EVERY", "60"))
 # minimum seconds between FIFO writes: the client/server throttle whispers,
 # so bursts get dropped - sends are serialized and spaced by this
-PACE = float(os.environ.get("CHAT_TUNNEL_PACE", "1.0"))
+# operator 2026-12-01: the bot handles 80+ chats/sec live (sell
+# lists); the old 1.0s/write throttle left ~50x headroom.
+PACE = float(os.environ.get("CHAT_TUNNEL_PACE", "0.15"))
 _send_lock = threading.Lock()
 _last_send = [0.0]
 MAX_ROWS = int(os.environ.get("CHAT_TUNNEL_MAX_ROWS", "100000"))

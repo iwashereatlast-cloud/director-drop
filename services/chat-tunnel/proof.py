@@ -156,7 +156,7 @@ class Tunnel:
 
 def s_nowait(t):
     # NOWAIT: a UI send behind a full per-bot queue answers INSTANTLY
-    # busy (the lockup killer: 'after 2 commands it just locks up')
+    # busy (the lockup killer: 'after 2 commands it just locks up').
     r = t.call("send_command", {"bot": "Mog", "cmd": "nc ?"})
     check(r["ok"], "setup send: %r" % r)
     r2 = t.call("send_command", {"bot": "Mog", "cmd": "nc ?",
