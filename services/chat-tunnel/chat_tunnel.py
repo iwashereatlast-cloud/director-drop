@@ -183,6 +183,24 @@ def _pending_count(bot):
             (bot,)).fetchone()[0]
 
 
+def abort_all_pendings():
+    """THE OPERATOR ABORT (live 2026-12-01: 'the state buttons and chat
+    lock themselves up super quick - a button to just stop whatever
+    it's doing'). Sweeps every live pending to 'timeout', releasing the
+    per-bot queue slots: any send_command stuck waiting on the queue
+    breaks out within its 0.2s poll, and the page's next sends are
+    immediate. Does NOT unsay anything already written to the world -
+    it only frees the machinery."""
+    with db() as conn:
+        cur = conn.execute(
+            "UPDATE events SET status='timeout' WHERE "
+            "direction='sent' AND status='pending'")
+        n = cur.rowcount
+        conn.commit()
+    STATS["aborts"] = STATS.get("aborts", 0) + 1
+    return True, {"released": n, "aborts": STATS["aborts"]}
+
+
 def send_command(bot, cmd):
     bot = str(bot or "").strip()
     cmd = str(cmd or "").strip()
@@ -308,10 +326,25 @@ def sweep_timeouts(conn, t):
         " AND status='pending' AND ts < ?", (t - WINDOW,))
 
 
+_MARKUP_RE = re.compile(
+    r"\|c[0-9a-fA-F]{8}|\|r|\|h|\|H[^|]*?\|h")
+
+
+def clean_markup(text):
+    """Strip WoW chat markup for the DISPLAY field: |cffRRGGBB colors,
+    |r resets, |h hyperlink bookends, |Hitem...|h links. The raw wire
+    line is kept verbatim in raw_line (live 2026-12-01: a 'who
+    herbalism' reply read '295|h/|h300' to the operator)."""
+    if not text:
+        return text
+    return re.sub(r"\s+", " ", _MARKUP_RE.sub("", text)).strip()
+
+
 def match_reply(sender, channel, text, raw_line, t):
     """Bind a reply to the exact command that triggered it: same bot (sender)
     + inside the reply window, OLDEST pending command first. A garbled or
     out-of-window line never consumes a pending command."""
+    text = clean_markup(text)
     with closing(db()) as conn, conn:
         sweep_timeouts(conn, t)
         if channel == "whisper":
@@ -562,7 +595,7 @@ def describe():
                     "plus bot-account toons); everything else is refused "
                     "on send and dropped on listen",
         },
-        "tools": ["send_command", "inspect", "get_recent_events",
+        "tools": ["send_command", "abort", "inspect", "get_recent_events",
                   "get_events_since", "wait_for_events", "get_reply",
                   "verify", "describe", "stats"],
     }
@@ -821,6 +854,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if tool == "send_command":
                 ok, res = send_command(args.get("bot"), args.get("cmd"))
+            elif tool == "abort":
+                ok, res = abort_all_pendings()
             elif tool == "get_recent_events":
                 ok, res = get_recent_events(args.get("limit"),
                                              args.get("direction"))

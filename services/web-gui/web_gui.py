@@ -901,6 +901,23 @@ def api_raw_op(payload):
             "result": r.get("result") or r}
 
 
+def api_abort():
+    """THE OPERATOR ABORT (live 2026-12-01: 'the leveling/grinding state
+    buttons and chat lock themselves up super quick'). Cause: a whisper
+    send queues per-bot behind pendings; a bot not answering holds its
+    slots up to the sweep, and each stacked click waits the full 25s
+    timeout - enough stuck requests to choke the browser's connection
+    pool and freeze the page. The abort sweeps the tunnel's pendings
+    (stuck senders break within 0.2s) and returns the count."""
+    r = tunnel_call("abort", {})
+    n = ((r.get("result") or {}).get("released")
+         if isinstance(r.get("result"), dict) else None)
+    _audit("abort", "operator abort: released %s pending slots"
+           % (n if n is not None else "?"))
+    return {"ok": bool(r.get("ok")), "queried_at": _now(),
+            "released": n, "result": r.get("result") or r}
+
+
 def api_doctor():
     """One sweep of every subsystem the dashboard depends on, each timed,
     each PASS/FAIL with its real error string - the operator pastes ONE
@@ -1488,6 +1505,9 @@ letter-spacing:.06em;color:var(--dim);margin-bottom:6px}
     <span class="chip" id="chip-tunnel">chat-tunnel ?</span>
     <span class="chip" id="chip-db">db-search ?</span>
     <span class="chip" id="chip-leo">Leo session ?</span>
+  <button id="abort-btn" class="warn"
+    style="margin-left:8px;padding:2px 10px">ABORT</button>
+  <span id="abort-out" class="note"></span>
     <span class="chip" id="chip-gold">gold ?</span>
     <span class="chip" id="chip-world">world ?</span>
     <span class="chip" id="chip-refresh">updated ?</span>
@@ -1538,8 +1558,20 @@ letter-spacing:.06em;color:var(--dim);margin-bottom:6px}
 const $=(id)=>document.getElementById(id);
 const esc=(s)=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function chip(id, up, txt, btn){const e=$('chip-'+id);e.className='chip '+(up?'up':'down');e.innerHTML=esc(txt)+(btn?' <button class="'+(up?'warn':'')+'" id="btn-'+id+'">'+esc(btn)+'</button>':'')}
-async function jget(u){const r=await fetch(u);return r.json()}
-async function jpost(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});return r.json()}
+async function jget(u,noAbort){
+  if(noAbort){const r=await fetch(u);return r.json()}
+  const c=new AbortController(); _abortCtl.add(c);
+  try{const r=await fetch(u,{signal:c.signal});return r.json()}
+  finally{_abortCtl.delete(c)}
+}
+async function jpost(u,b){
+  const c=new AbortController(); _abortCtl.add(c);
+  try{
+    const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(b),signal:c.signal});
+    return r.json();
+  } finally{_abortCtl.delete(c)}
+}
 
 const CLASSES={1:'Warrior',2:'Paladin',3:'Hunter',4:'Rogue',5:'Priest',6:'Death Knight',7:'Shaman',8:'Mage',9:'Warlock',10:'Monk',11:'Druid'};
 
@@ -1799,7 +1831,8 @@ async function openModal(name){
     btn.onclick=()=>{
       if(btn.dataset.armed!=='1'){btn.dataset.armed='1';btn.textContent='CONFIRM?';setTimeout(()=>{btn.dataset.armed='0';btn.textContent=btn.dataset.label},2500);return}
       btn.dataset.armed='0';btn.textContent=btn.dataset.label;
-      runMission(op,preset);
+      btn.disabled=true; const lbl=btn.dataset.label; btn.textContent='sending...';
+      runMission(op,preset).finally(()=>{btn.disabled=false;btn.textContent=lbl;});
     };
   };
   ['op-travel','op-farm','op-vendor','op-standdown','op-online','op-offline','op-leave']
@@ -1949,6 +1982,18 @@ function evTs(x){
   }
   return String(t).slice(11,19);
 }
+// THE ABORT REGISTRY (operator 2026-12-01): every fetch registers its
+// controller; abortAll cancels the stuck ones + sweeps the queue slots
+const _abortCtl=new Set();
+function abortAll(){
+  let n=0;
+  for(const c of _abortCtl){ try{c.abort();n++;}catch(e){} }
+  _abortCtl.clear();
+  fetch('/api/abort',{method:'POST'}).then(()=>{},()=>{});
+  $('abort-out').textContent='aborted '+n+' stuck request(s); queue slots released';
+  setTimeout(()=>{$('abort-out').textContent='';},4000);
+  setTimeout(loadOverview,600);
+}
 const feedBuf=[];   // the shared stream: the main feed AND the modal
                    // mirror render from the SAME buffer (operator
                    // 2026-11-30: 'basically just the main chat window
@@ -1971,15 +2016,16 @@ function addEvent(ev){
   f.scrollTop=f.scrollHeight;
 }
 async function feedLoop(){
-  let first; try{ first=await jget('/api/events?after_id=0&limit=200') }catch(e){ setTimeout(feedLoop,3000); return }
+  let first; try{ first=await jget('/api/events?after_id=0&limit=200',true) }catch(e){ setTimeout(feedLoop,3000); return }
   if(first.ok){ for(const ev of (first.result.events||[])) addEvent(ev); cursor=first.result.last_id }
   else $('feed').innerHTML='<p class="err">'+esc((first.error||{}).message||'chat-tunnel unreachable')+'</p>';
   while(feedOn){
-    let w; try{ w=await jget('/api/events/wait?after_id='+cursor+'&timeout=20') }catch(e){ await new Promise(r=>setTimeout(r,3000)); continue }
+    let w; try{ w=await jget('/api/events/wait?after_id='+cursor+'&timeout=20',true) }catch(e){ await new Promise(r=>setTimeout(r,3000)); continue }
     if(w.ok){ for(const ev of (w.result.events||[])) addEvent(ev); cursor=w.result.last_id }
     else if((w.error||{}).code==='unreachable'){ $('feed').innerHTML='<p class="err">'+esc((w.error||{}).message)+'</p>'; await new Promise(r=>setTimeout(r,3000)) }
   }
 }
+$('abort-btn').onclick=abortAll;
 $('feed-probes').onchange=(e)=>{ feedShowProbes=e.target.checked; };
 feedLoop();
 
@@ -2249,7 +2295,8 @@ class Handler(BaseHTTPRequestHandler):
                              "error": "not logged in (POST /login first)"})
             return
         if self.path not in ("/api/query", "/api/live", "/api/leo",
-                            "/api/mission", "/api/handplay",
+                            "/api/mission", "/api/abort",
+                            "/api/handplay",
                             "/api/review"):
             self.reply(404, {"ok": False, "error": "no such path"})
             return
@@ -2264,6 +2311,8 @@ class Handler(BaseHTTPRequestHandler):
             resp = api_query(req.get("tool"), req.get("params"))
         elif self.path == "/api/live":
             resp = api_live(req.get("bot"), req.get("query"))
+        elif self.path == "/api/abort":
+            resp = api_abort()
         elif self.path == "/api/mission":
             resp = api_mission(req.get("bot"), req.get("op"),
                                req.get("dest"), req)

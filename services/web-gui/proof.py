@@ -759,6 +759,20 @@ def main():
         # 2026-11-29 shows his row), so the special case fires there.
         # The refusal pin above covers the product behavior here.
 
+        # --- the operator ABORT (the lockup killer) ---------------------
+        st, ab, _ = http("POST", base + "/api/mission",
+                         {"bot": "Ayla", "op": "state", "dest": "grind"})
+        st, abr, _ = http("POST", base + "/api/abort")
+        check("the operator abort releases the tunnel's stuck pendings",
+              abr.get("ok") is True and (abr.get("released") or 0) >= 1,
+              json.dumps(abr)[:200])
+        req_pg = urllib.request.Request(base + "/")
+        with urllib.request.urlopen(req_pg, timeout=30) as r:
+            pgx = r.read().decode()
+        check("the page ships the ABORT button",
+              "abort-btn" in pgx and "abortAll" in pgx,
+              "the abort button must be on the page")
+
         # --- the operator console ---------------------------------------
         st, rr1, _ = http("POST", base + "/api/mission",
                           {"op": "raw", "raw": ".playerbots bot remove Ayla"})
