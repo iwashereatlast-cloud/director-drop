@@ -79,6 +79,10 @@ LEO = os.environ.get("WEBGUI_LEO", "Leo")
 AUDIT = os.environ.get("WEBGUI_AUDIT",
                        os.path.expanduser("~/.webgui-audit.jsonl"))
 POS_POLL = float(os.environ.get("WEBGUI_POS_POLL", "300"))
+# the probe sweep pace (operator speed pass 2026-12-01: the old fixed
+# 1s/probe made a 21-bot sweep take 21s of pure sleeping; the bot
+# handles 80+ chats/sec live)
+PROBE_PACE = float(os.environ.get("WEBGUI_PROBE_PACE", "0.2"))
 # how long phase 2 waits for probe answers (the real relay can take
 # longer than a probe-a-time 5s window; live 2026-11-23: Edgar's answer
 # was matched by the tunnel AFTER the poller had already given up)
