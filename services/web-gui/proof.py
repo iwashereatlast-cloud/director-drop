@@ -761,7 +761,8 @@ def main():
 
         # --- the operator ABORT (the lockup killer) ---------------------
         st, ab, _ = http("POST", base + "/api/mission",
-                         {"bot": "Ayla", "op": "state", "dest": "grind"})
+                         {"op": "raw", "raw": "ping no reply expected",
+                          "bot": "Ayla"})
         st, abr, _ = http("POST", base + "/api/abort")
         check("the operator abort releases the tunnel's stuck pendings",
               abr.get("ok") is True and (abr.get("released") or 0) >= 1,
@@ -821,6 +822,7 @@ def main():
               and "tab-map" not in pg,
               "the served page must carry the cockpit modal and no map tab")
         # LEO's channel console: raw lines go to the channel verbatim
+        http("POST", base + "/api/abort")
         st, ch, _ = http("POST", base + "/api/mission",
                          {"op": "raw", "raw": "forms up",
                           "channel": "guild"})

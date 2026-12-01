@@ -201,7 +201,7 @@ def abort_all_pendings():
     return True, {"released": n, "aborts": STATS["aborts"]}
 
 
-def send_command(bot, cmd):
+def send_command(bot, cmd, nowait=False):
     bot = str(bot or "").strip()
     cmd = str(cmd or "").strip()
     if not re.fullmatch(r"[A-Za-z]+", bot):
@@ -238,6 +238,14 @@ def send_command(bot, cmd):
         while True:
             if _pending_count(bot) < PERBOT_PENDING:
                 break
+            if nowait:
+                # INSTANT busy refusal: the UI answers in milliseconds
+                # ('bot busy - a command is still in flight; ABORT
+                # clears it') instead of freezing the page 25s
+                STATS["busy_refusals"] = STATS.get("busy_refusals", 0) + 1
+                return False, ("busy: %r still has a live pending command - "
+                               "the ABORT button clears it, or wait for "
+                               "the bot's reply" % bot)
             waited = now() - t0
             if waited >= QUEUE_TIMEOUT:
                 STATS["queue_timeouts"] += 1
@@ -853,7 +861,8 @@ class Handler(BaseHTTPRequestHandler):
         args = req.get("args") or {}
         try:
             if tool == "send_command":
-                ok, res = send_command(args.get("bot"), args.get("cmd"))
+                ok, res = send_command(args.get("bot"), args.get("cmd"),
+                                       bool(args.get("nowait")))
             elif tool == "abort":
                 ok, res = abort_all_pendings()
             elif tool == "get_recent_events":

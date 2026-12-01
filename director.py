@@ -1079,10 +1079,11 @@ def _travel_mission(bot, tx, ty, tmap, name, master, restore=None):
     teleports it to the game_tele point, confirms the arrival from a live
     position read, restores it, and reports."""
     try:
-        _stand_down(bot)
+        # NO state changes around a teleport (operator 2026-12-01):
+        # the bot keeps whatever strategy state it had - travel only
+        # moves it. No _stand_down, no _restore.
         t0 = time.time()
         arrived = _teleport_leg(bot, tx, ty, tmap, name, master)
-        _restore(bot, restore)
         if arrived:
             say(master, "%s has arrived at %s." % (bot, name))
             print("daemon: travel %s -> %s: arrived (%.0fs)"
