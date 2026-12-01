@@ -589,6 +589,7 @@ def main():
               and "-new rpg,+grind,-follow" in
               sgr.get("results", [{}])[0].get("detail", ""),
               json.dumps(sgr)[:200])
+        http("POST", base + "/api/abort")   # clear the fast op's pending
         st, sga, _ = http("POST", base + "/api/mission",
                           {"bot": "Ayla", "op": "state", "dest": "gather"})
         check("state gather sends the wiki workflow (strategy + launcher)",
@@ -703,10 +704,14 @@ def main():
               json.dumps(hu)[:160])
         st, hg, _ = http("POST", base + "/api/mission",
                          {"bot": "Gau", "op": "state", "dest": "grind"})
-        check("an unlocked toon takes orders again",
+        check("an unlocked toon takes orders again (RE-MARKED 2026-12-01: "
+              "the press SENDS - status 'sent'; the keeper verifies)",
               hg.get("ok") is True
-              and hg.get("result", {}).get("status") == "confirmed",
+              and hg.get("result", {}).get("status") == "sent",
               json.dumps(hg)[:260])
+        # clear the fast op's lingering pending so the next pin's raw
+        # whisper is not busy-refused (the fast-fail working as designed)
+        http("POST", base + "/api/abort")
         st, hau, _ = http("GET", base + "/api/audit?limit=200")
         check("hand-play toggles are audited",
               any(e.get("action") == "handplay" for e in hau.get("entries", [])),
@@ -806,6 +811,7 @@ def main():
               rr2.get("ok") is False
               and rr2.get("error", {}).get("code") == "bad_request",
               json.dumps(rr2)[:160])
+        http("POST", base + "/api/abort")
         st, rr3, _ = http("POST", base + "/api/mission",
                           {"op": "raw", "raw": "nc ?",
                            "bot": "Gau"})
@@ -917,9 +923,12 @@ def main():
                          daemon=True).start()
         st, t1w, _ = http("POST", base + "/api/mission",
                           {"bot": "Locke", "op": "state", "dest": "grind"})
-        check("Tier 1: a whisper to a probe-verified offline toon goes through",
+        http("POST", base + "/api/abort")
+        check("Tier 1: a whisper to a probe-verified offline toon goes "
+              "through (RE-MARKED 2026-12-01: the press SENDS - status "
+              "'sent'; the keeper verifies)",
               t1w.get("ok") is True
-              and t1w.get("result", {}).get("status") == "confirmed",
+              and t1w.get("result", {}).get("status") == "sent",
               json.dumps(t1w)[:260])
         nc2stop["v"] = True
 
