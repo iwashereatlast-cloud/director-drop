@@ -1894,16 +1894,45 @@ async function openModal(name){
       runMission(op,preset).finally(()=>{btn.disabled=false;btn.textContent=lbl;});
     };
   };
-  // the live position read, in the modal (was row-only)
+  // the live position read, in the modal (was row-only): submit, then
+  // POLL the reply by correlation (live 2026-12-01: it printed the
+  // submission receipt - the correlation was right, the answer never
+  // followed). Same flow as the row's live button.
   const pb=$('op-position');
   if(pb){pb.onclick=async()=>{
-    pb.disabled=true; $('op-position-out').textContent='probing...';
+    pb.disabled=true; const out=$('op-position-out');
+    out.textContent='probing...';
     try{
       const r=await jpost('/api/live',{bot:selToon,query:'position'});
-      $('op-position-out').textContent=(r.ok)
-        ? ('live: '+esc((r.result||{}).text||(r.result||{}).reply||JSON.stringify(r.result)))
-        : ('FAILED: '+((r.error||{}).message||JSON.stringify(r.error||r)));
-    }catch(e){ $('op-position-out').textContent='FAILED: '+e; }
+      if(!r.ok){ out.textContent='FAILED: '+((r.error||{}).message||'?'); pb.disabled=false; return }
+      const cid=(r.result||{}).correlation_id;
+      for(let i=0;i<12;i++){
+        await new Promise(res=>setTimeout(res,1000));
+        const rr=await jget('/api/reply?cid='+encodeURIComponent(cid));
+        if(rr.ok){
+          const rep=(rr.result||{}).reply;
+          if(rep){
+            out.textContent='live';
+            // the answer lands IN THE CHAT WINDOW (live 2026-12-01:
+            // 'it does do the inline text correctly, it just prints
+            // this above the text window') - the position answer
+            // reads in context with the conversation
+            const el=$('modal-feed');
+            if(el){ el.insertAdjacentHTML('beforeend',
+              '<div style="color:var(--acc)">[live position] '
+              +esc(rep.command)+'</div>');
+              el.scrollTop=el.scrollHeight; }
+            pb.disabled=false; return
+          }
+          if((rr.result||{}).sent && rr.result.sent.status!=='pending'){
+            out.textContent='no answer (sent, not replied - probe window closed)';
+            pb.disabled=false; return;
+          }
+        }
+        out.textContent='asking... ('+(i+1)+'s)';
+      }
+      out.textContent='no answer within 12s - the bot is not answering position probes';
+    }catch(e){ out.textContent='FAILED: '+e; }
     pb.disabled=false;
   };}
   const mtb=$('op-maintenance');
