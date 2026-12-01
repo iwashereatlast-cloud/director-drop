@@ -857,7 +857,7 @@ def api_raw_op(payload):
                 "error": {"code": "bad_request",
                           "message": "raw: one line, max 300 chars"}}
     if raw.startswith("."):
-        r = tunnel_call("send_command", {"bot": LEO, "cmd": raw})
+        r = tunnel_call("send_command", {"bot": LEO, "cmd": raw, "nowait": True})
         _audit("operator-raw", "GM: %s" % raw)
         return {"ok": bool(r.get("ok")), "queried_at": _now(),
                 "kind": "gm", "line": raw,
@@ -870,7 +870,7 @@ def api_raw_op(payload):
         prefix = {"guild": "/g ", "raid": "/raid ",
                   "party": "/p ", "say": "/s "}[channel]
         line = prefix + raw
-        r = tunnel_call("send_command", {"bot": LEO, "cmd": line})
+        r = tunnel_call("send_command", {"bot": LEO, "cmd": line, "nowait": True})
         _audit("operator-raw", "channel %s: %s" % (channel, raw))
         return {"ok": bool(r.get("ok")), "queried_at": _now(),
                 "kind": "channel", "channel": channel, "line": line,
@@ -883,7 +883,7 @@ def api_raw_op(payload):
         prefix = {"guild": "/g ", "raid": "/raid ",
                   "party": "/p ", "say": "/s "}[channel]
         line = prefix + raw
-        r = tunnel_call("send_command", {"bot": LEO, "cmd": line})
+        r = tunnel_call("send_command", {"bot": LEO, "cmd": line, "nowait": True})
         _audit("operator-raw", "channel %s: %s" % (channel, raw))
         return {"ok": bool(r.get("ok")), "queried_at": _now(),
                 "kind": "channel", "channel": channel, "line": line,
@@ -894,7 +894,7 @@ def api_raw_op(payload):
                           "message": "raw: a '.'-command goes verbatim; "
                                      "anything else needs a bot to "
                                      "whisper to"}}
-    r = tunnel_call("send_command", {"bot": bot, "cmd": raw})
+    r = tunnel_call("send_command", {"bot": bot, "cmd": raw, "nowait": True})
     _audit("operator-raw", "whisper %s: %s" % (bot, raw))
     return {"ok": bool(r.get("ok")), "queried_at": _now(),
             "kind": "whisper", "bot": bot, "line": raw,
@@ -1355,7 +1355,7 @@ def api_mission(bot, op, dest, payload=None):
             if flag is False and \
                     (tr.get("truth") or {}).get(bot, {}).get("state") == "live":
                 line = ".playerbots bot remove %s" % bot
-                r = tunnel_call("send_command", {"bot": LEO, "cmd": line})
+                r = tunnel_call("send_command", {"bot": LEO, "cmd": line, "nowait": True})
                 okk = bool(r.get("ok"))
                 _audit("mission", "%s offline (truth override: probe "
                        "answered, DB flag lagged) -> %s"

@@ -154,6 +154,19 @@ class Tunnel:
             self.proc.kill()
 
 
+def s_nowait(t):
+    # NOWAIT: a UI send behind a full per-bot queue answers INSTANTLY
+    # busy (the lockup killer: 'after 2 commands it just locks up')
+    r = t.call("send_command", {"bot": "Mog", "cmd": "nc ?"})
+    check(r["ok"], "setup send: %r" % r)
+    r2 = t.call("send_command", {"bot": "Mog", "cmd": "nc ?",
+                                 "nowait": True})
+    check(r2["ok"] is False and "busy" in r2.get("error", ""),
+          "a nowait send behind a full queue must refuse busy "
+          "INSTANTLY: %r" % r2)
+    t.call("abort", {})
+
+
 def s_markup(t):
     # WoW's own chat markup (|cffRRGGBB colors, |h link bookends) must
     # be stripped from the DISPLAY text; raw_line keeps the wire form
@@ -596,6 +609,7 @@ SCENARIOS = [
     ("channel - /-commands pass verbatim", s_channel_lines),
     ("abort - the operator abort releases stuck pendings", s_abort),
     ("markup - WoW color/link codes stripped from display text", s_markup),
+    ("nowait - a UI send behind a full queue refuses busy instantly", s_nowait),
     ("interleaved - per-bot binding, out-of-order replies", s_interleaved),
     ("garbled - junk lines never consume a match", s_garbled),
     ("late - past-window reply never falsely binds", s_late),

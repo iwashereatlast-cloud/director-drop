@@ -508,9 +508,12 @@ def main():
               any("arrived at BootyBay" in r for r in reported), reported)
         check("mission narrated the journey",
               any("is travelling to BootyBay" in r for r in reported), reported)
-        check("mission stood the bot down and restored it",
-              any("nc -new rpg,-grind,-gather,-follow" in l for l in fifo_lines) and
-              any("nc -new rpg,-grind,-quest,-gather,-follow" in l for l in fifo_lines), fifo_lines[-6:])
+        # RE-MARKED (operator 2026-12-01: 'idle the bots before teleport -
+        # remove that, keep them in the state they were'): a travel
+        # mission sends NO nc strategy lines at all, only the move.
+        check("travel touches no strategy state (no nc lines around the tele)",
+              not any(l.startswith("/w Ayla nc ") for l in fifo_lines),
+              fifo_lines[-6:])
         check("audit records the leg as TRAVEL",
               "TRAVEL" in open(director.AUDIT).read(), None)
         err = director.validate({"bot": "Gau", "cmd": "travel Nowhereville"},
