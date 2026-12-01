@@ -471,8 +471,10 @@ def _level_tracker():
                     for row in r.get("rows", []):
                         LEVELS[row[0]] = {"level": row[1], "xp": row[2],
                                           "next": row[3], "pct": row[4]}
-        except Exception:
-            pass           # next cycle retries; the doctor reports the tool
+        except Exception as e:
+            # never silent: the journal carries the exact error (the
+            # doctor's level-tracker probe prints it on demand too)
+            print("level tracker: poll failed: %s" % e, flush=True)
         time.sleep(60)
 
 
@@ -948,6 +950,20 @@ def api_doctor():
         return "%d toons, all scanned" % seen
 
     probe("bag scan (per toon)", _bags)
+
+    def _lvls():
+        r = db_call("get_level_progress", {"account": CENSUS})
+        if not r.get("ok"):
+            raise RuntimeError("%s: %s" % (
+                (r.get("error") or {}).get("code", "error"),
+                ((r.get("error") or {}).get("message")
+                 or str(r.get("error"))))[:160])
+        online = [row for row in r.get("rows", []) if str(row[5]) == "1"]
+        return "%d rows, %d online, top: %s" % (
+            len(r.get("rows", [])), len(online),
+            ", ".join("%s %s%%" % (row[0], row[4])
+                      for row in r.get("rows", [])[:3]))
+    probe("level tracker (lvl%)", _lvls)
 
     def _prog():
         r = db_call("get_leveling_progress", {"account": CENSUS})
@@ -1656,6 +1672,14 @@ function modalFeedRender(){
   // An empty stream says so honestly; nothing fails silently.
   const name=selToon;
   const el=$('modal-feed'); if(!el||!name) return;
+  try{
+    modalFeedRenderInner(el, name);
+  }catch(err){
+    el.innerHTML='<p class="err">MIRROR RENDER FAILED: '+esc(String(err&&err.message||err))
+      +' - this is the error, not a mystery. The main feed keeps running.</p>';
+  }
+}
+function modalFeedRenderInner(el, name){
   const rows=feedBuf.filter(x=>{
     if(isProbeNoise(x))return false;             // probe machinery
     const t=x.target||'', snd=x.sender||'';

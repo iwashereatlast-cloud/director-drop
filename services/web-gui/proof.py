@@ -721,6 +721,9 @@ def main():
 
         # --- 6b4b. the doctor sweep (self-diagnosis) ----------------------
         st, doc_, _ = http("GET", base + "/api/doctor")
+        dnames = [x.get("name") for x in (doc_.get("rows") or [])]
+        check("the doctor names the level tracker (the lvl% leg)",
+              "level tracker (lvl%)" in dnames, str(dnames))
         st, wv, _ = http("GET", base + "/api/overview")
         # --- leo is the master session, not a bot ------------------------
         st, lv, _ = http("POST", base + "/api/mission",
