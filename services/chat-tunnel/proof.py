@@ -154,6 +154,19 @@ class Tunnel:
             self.proc.kill()
 
 
+def s_abort(t):
+    # THE OPERATOR ABORT: a pending (unanswered) send holds the bot's
+    # queue slot; abort_all_pendings releases it, and the next send is
+    # immediate instead of queue-waiting
+    r = t.call("send_command", {"bot": "Mog", "cmd": "nc ?"})
+    check(r["ok"], "setup send must go out first: %r" % r)
+    r2 = t.call("abort", {})
+    check(r2["ok"] and r2["result"]["released"] >= 1,
+          "abort must release the live pending: %r" % r2)
+    r3 = t.call("send_command", {"bot": "Mog", "cmd": "nc ?"})
+    check(r3["ok"], "after the abort the next send must be immediate: %r" % r3)
+
+
 def s_channel_lines(t):
     # '/'-commands pass VERBATIM (the operator's Leo-channel console:
     # /g /raid /p /s lines must not be wrapped in a whisper)
@@ -569,6 +582,7 @@ def s_inspect(t):
 SCENARIOS = [
     ("basic - reply binds to its own correlation_id", s_basic),
     ("channel - /-commands pass verbatim", s_channel_lines),
+    ("abort - the operator abort releases stuck pendings", s_abort),
     ("interleaved - per-bot binding, out-of-order replies", s_interleaved),
     ("garbled - junk lines never consume a match", s_garbled),
     ("late - past-window reply never falsely binds", s_late),
