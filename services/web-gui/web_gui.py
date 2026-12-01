@@ -118,7 +118,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
 # The GUI's mission forms: ONLY these order shapes are ever built (the
 # client never supplies a free-form cmd); director's validate() is the
 # second wall either way.
-MISSION_OPS = ("raw", "travel", "farm", "walk", "vendor", "vendor_all", "state",
+MISSION_OPS = ("raw", "maintenance", "travel", "farm", "walk", "vendor", "vendor_all", "state",
                "standdown", "online", "offline", "leave", "disband",
                "status", "farmzone")
 MISSION_DEST_OPS = ("travel", "farm", "walk", "vendor")
@@ -1329,6 +1329,8 @@ def api_mission(bot, op, dest, payload=None):
         # no-GM-needed way a bot drops its party/raid; validate() checks
         # census/whitelist as always)
         orders = [{"bot": bot, "cmd": "leave"}]
+    elif op == "maintenance":
+        orders = [{"bot": bot, "cmd": "maintenance"}]
     elif op == "raw":
         return api_raw_op(payload or {})
     elif op in ("online", "offline"):
@@ -1387,6 +1389,12 @@ def api_mission(bot, op, dest, payload=None):
     if ok:
         if op == "state" and isinstance(dest, str) and dest in STATE_PRESETS:
             _state_set(bot, dest)
+        elif op == "maintenance":
+            # the per-bot MAINTENANCE command (operator 2026-12-01:
+            # 'add a per bot maintenance command' - mod-playerbots
+            # wiki: whisper 'maintenance' -> the bot runs its upkeep:
+            # repair gear, sell/destroy junk, buy reagents/ammo)
+            pass
         elif op == "standdown":
             for r in results:
                 if r.get("status") == "sent":
@@ -1767,7 +1775,9 @@ async function openModal(name){
        : '<div class="sect"><b>raw to '+esc(name)+'</b> (Enter sends; a leading . is a GM line)'
          +'<input id="modal-raw" placeholder="whisper text or .playerbots ..." style="width:70%">'
          +'<button id="modal-raw-send" class="warn">send</button>'
-         +'<span id="modal-raw-out" class="note"></span></div>')
+         +'<span id="modal-raw-out" class="note"></span>'
+         +'<div style="margin-top:6px"><button id="op-maintenance">'
+         +'maintenance (repair / junk / reagents)</button></div></div>')
     +'<div class="sect"><b>chat with '+esc(name)+'</b>'
     +'<div id="modal-feed" style="max-height:220px;overflow-y:auto;'
     +'background:#10141a;border:1px solid var(--line);padding:4px;'
@@ -1835,6 +1845,15 @@ async function openModal(name){
       runMission(op,preset).finally(()=>{btn.disabled=false;btn.textContent=lbl;});
     };
   };
+  const mtb=$('op-maintenance');
+  if(mtb){mtb.dataset.label=mtb.textContent;confirmable(mtb,'maintenance');
+    mtb.addEventListener('click',()=>{ if(mtb.disabled)return;
+      mtb.disabled=true; const lb=mtb.textContent; mtb.textContent='sending...';
+      jpost('/api/mission',{bot:selToon,op:'maintenance'}).then(r=>{
+        mtb.textContent=(r.ok?'maintenance whispered':'FAILED');
+        setTimeout(()=>{mtb.textContent=lb;},3000);
+      }).catch(()=>{mtb.textContent=lb;}).finally(()=>{mtb.disabled=false;});
+    });}
   ['op-travel','op-farm','op-vendor','op-standdown','op-online','op-offline','op-leave']
     .forEach(id=>{const b=$(id);if(!b)return;
       b.dataset.label=b.textContent;confirmable(b,id.slice(3));});

@@ -165,7 +165,11 @@ SKILLS = {129: "firstaid", 164: "bs", 165: "lw", 171: "alchemy", 182: "herb",
 # control is the LLM's "leave"/"group remove" orders plus validate()'s
 # membership-checked group-remove rail - the LLM may only SHRINK a group
 # ("leave"), never grow one.
-WHITELIST = ("nc", "co", "cs", "gb", "sendmail", "summon", "talents", "equip",
+# 'maintenance' joined the whitelist (operator 2026-12-01: the per-bot
+# upkeep command - mod-playerbots wiki: the bot repairs gear, sells
+# junk, buys reagents on 'maintenance')
+WHITELIST = ("nc", "co", "cs", "gb", "sendmail", "summon", "talents",
+            "equip", "maintenance",
              "mail", "lfg", "roll", "stats",
              "rpg", "follow", "stay", "attack", "release",
              "position", "go", "buff",
@@ -183,7 +187,12 @@ WHITELIST = ("nc", "co", "cs", "gb", "sendmail", "summon", "talents", "equip",
 # BEFORE the whitelist and regardless of CONFIRM / auto-execute: manual-play
 # purity is structural, not a prompt. Matched case-insensitively, prefix-exact
 # ("reset botai" also blocks "reset botAI now"). Mirrors Baron's FORBIDDEN_COMMANDS.
-FORBIDDEN = ("autogear", "maintenance", "equip upgrade", "reset botai",
+# 'maintenance' LEFT the forbidden rails (operator 2026-12-01: 'add a
+# per bot maintenance command' - it is the mod's own upkeep: repair,
+# junk sale, reagents; the operator wants it as a first-class button.
+# 'autogear' STAYS forbidden (gear-affecting; the raw console can
+# still send it by explicit operator intent).
+FORBIDDEN = ("autogear", "equip upgrade", "reset botai",
              "destroy", "drop", "sell", "buy", "repair", "bank",
              "hire", "teleport", "taxi", "debug", "cdebug", "cheat")
 
