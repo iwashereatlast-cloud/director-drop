@@ -109,8 +109,10 @@ CREATE TABLE acore_characters.character_inventory (
   guid INTEGER, bag INTEGER, slot INTEGER, item INTEGER);
 CREATE TABLE acore_characters.item_instance (
   guid INTEGER PRIMARY KEY, itemEntry INTEGER);
+-- LIVE shape (operator SHOW CREATE TABLE 2026-12-01): the columns are
+-- Level and Experience, NOT lvl/xp
 CREATE TABLE acore_world.player_xp_for_level (
-  lvl INTEGER PRIMARY KEY, xp INTEGER);
+  Level INTEGER PRIMARY KEY, Experience INTEGER);
 INSERT INTO acore_world.player_xp_for_level VALUES
   (30, 10000), (28, 9100), (32, 10900), (60, 185000),
   (42, 15600), (40, 14800), (35, 12400), (56, 165000),

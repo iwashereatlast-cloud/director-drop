@@ -269,13 +269,16 @@ CATALOG = {
     # UNPROVEN UNTIL LIVE-TESTED per the operator rule - the live
     # hand-off: run it on serverpc; needs the acore_world
     # player_xp_for_level grant.
+    # live 2026-12-01 (operator SHOW CREATE TABLE): this build's
+    # player_xp_for_level columns are `Level` and `Experience` (NOT the
+    # lvl/xp I assumed - ERROR 1054 Unknown column 'px.xp')
     "sql": ("SELECT c.name, c.level, c.xp, "
-            "COALESCE(px.xp, 0) AS next_level_xp, "
-            "CASE WHEN COALESCE(px.xp, 0) = 0 THEN 0 "
-            "ELSE ROUND(100.0 * c.xp / px.xp, 1) END AS pct, c.online "
+            "COALESCE(px.Experience, 0) AS next_level_xp, "
+            "CASE WHEN COALESCE(px.Experience, 0) = 0 THEN 0 "
+            "ELSE ROUND(100.0 * c.xp / px.Experience, 1) END AS pct, c.online "
             "FROM acore_characters.characters c "
             "JOIN acore_auth.account a ON a.id = c.account "
-            "LEFT JOIN acore_world.player_xp_for_level px ON px.lvl = c.level "
+            "LEFT JOIN acore_world.player_xp_for_level px ON px.Level = c.level "
             "WHERE LOWER(a.username) LIKE LOWER('{account}%') "
             "ORDER BY pct DESC, c.name"),
     "params": {"account": "required - account name prefix or a toon name (resolved)"},
