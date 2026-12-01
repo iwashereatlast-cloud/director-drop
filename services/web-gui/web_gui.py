@@ -474,7 +474,7 @@ def _level_tracker():
         except Exception as e:
             # never silent: the journal carries the exact error (the
             # doctor's level-tracker probe prints it on demand too)
-            print("level tracker: poll failed: %s" % e, flush=True)
+            print("level tracker: poll failed: %r" % (e,), flush=True)
         time.sleep(60)
 
 
@@ -954,10 +954,14 @@ def api_doctor():
     def _lvls():
         r = db_call("get_level_progress", {"account": CENSUS})
         if not r.get("ok"):
-            raise RuntimeError("%s: %s" % (
-                (r.get("error") or {}).get("code", "error"),
-                ((r.get("error") or {}).get("message")
-                 or str(r.get("error"))))[:160])
+            err = r.get("error")
+            if isinstance(err, dict):
+                msg = "%s: %s" % (err.get("code", "error"),
+                                  err.get("message", ""))
+            else:
+                msg = str(err)      # the STRING envelope - never .get it
+            raise RuntimeError("get_level_progress failed: %s"
+                               % msg[:200])
         online = [row for row in r.get("rows", []) if str(row[5]) == "1"]
         return "%d rows, %d online, top: %s" % (
             len(r.get("rows", [])), len(online),
@@ -1688,7 +1692,8 @@ function modalFeedRenderInner(el, name){
   el.innerHTML=rows.length?rows.map(x=>{
     const dir=x.direction==='sent'?'&gt;':'&lt;';
     const who=esc(x.direction==='sent'?(x.target||''):(x.sender||''));
-    return '<div>'+esc((x.ts||'').slice(11,19))+' '+dir+' '+who+': '
+    const tsx=evTs(x);
+    return '<div>'+esc(tsx)+' '+dir+' '+who+': '
       +esc(x.command||'')+'</div>';
   }).join(''):(feedBuf.length
     ? '<div class="note">no traffic with this toon in the recent stream</div>'
@@ -1933,6 +1938,17 @@ let feedShowProbes=false;   // probe noise hidden by default (operator 2026-11-2
 function isProbeNoise(ev){
   return (ev.raw_line||'').startsWith('.playerbots inspect');
 }
+function evTs(x){
+  // ts comes in two shapes: an ISO string (the tunnel's DB) or a
+  // number (unix seconds, live) - format BOTH honestly
+  const t=x.ts;
+  if(t==null) return '';
+  if(typeof t==='number'){
+    const d=new Date(t*1000);
+    return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)+':'+('0'+d.getSeconds()).slice(-2);
+  }
+  return String(t).slice(11,19);
+}
 const feedBuf=[];   // the shared stream: the main feed AND the modal
                    // mirror render from the SAME buffer (operator
                    // 2026-11-30: 'basically just the main chat window
@@ -2045,6 +2061,14 @@ async function loadWarnings(){
     return;
   }
   bagsData=w.bags||{};
+  if(w.ok && !Object.keys(bagsData).length){
+    const nerr=(w.scan_errors||[]).length;
+    $('warnings').innerHTML='<p class="note" style="margin:2px 0">'
+      +'\u26a0 BAG SCAN RETURNED NO DATA for the table (0 toons; '
+      +nerr+' scan errors: '+esc(JSON.stringify((w.scan_errors||[]).slice(0,3)))
+      +') - the doctor tab runs the same scan; this line is the evidence.</p>'
+      +($('warnings').innerHTML||'');
+  }
   const el=$('warnings');
   if(!w.ok || !w.warnings.length){ el.innerHTML=''; return }
   const full=w.warnings.filter(x=>x.kind==='bags_full');
