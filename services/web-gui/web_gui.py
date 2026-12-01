@@ -509,18 +509,39 @@ def api_truth(census):
     with POSITIONS_LOCK:
         pos = dict(POSITIONS)
     rows = census.get("rows", []) if census.get("ok") else []
+    if census.get("ok") and not any(r[0] == LEO for r in rows):
+        # the account filter can exclude the shell account (Leo) - but
+        # the TABLE renders his row from leo_char, so his truth is
+        # injected regardless (leo_char's online = the real login flag)
+        lc = db_call("get_character", {"toon": LEO})
+        if lc.get("ok") and lc.get("rows"):
+            c = lc["rows"][0]       # name,...,online is index 9
+            rows = [r for r in rows if r[0] != LEO]
+            rows.append([c[0], c[1], c[2], c[4], c[5], c[6], c[9],
+                         ""])     # census shape: zone slot from c[6]
     for r in rows:
         name, flag = r[0], str(r[6]) == "1"
         if name == LEO:
-            # LEO IS THE MASTER SESSION, not a bot: no probes, no bot
-            # add/remove - his liveness IS leo.service (the DB flag lies
-            # for him exactly like it does for every bot, A5)
-            out[name] = ({"state": "live",
-                          "why": "the %s session is up" % LEO_UNIT}
-                         if leo_active() else
-                         {"state": "offline",
-                          "why": "the %s session is down - use the Leo "
-                                 "session button" % LEO_UNIT})
+            # LEO IS THE MASTER SESSION, not a bot. His liveness is the
+            # session unit OR his DB flag - unlike bots, Leo is a REAL
+            # client login, so his online flag is written by the genuine
+            # login path and is trustworthy. Live 2026-12-01: 'Leo is
+            # seen up in game, but the table shows him as down' - the
+            # GUI's systemctl --user view (session bus / user scope)
+            # can disagree with reality while the client runs.
+            if leo_active():
+                out[name] = {"state": "live",
+                             "why": "the %s session is up" % LEO_UNIT}
+            elif flag:
+                out[name] = {"state": "live",
+                             "why": "in-game: the DB flag says logged in "
+                                    "(the session unit reads down - "
+                                    "scope/bus mismatch or a stale unit)"}
+            else:
+                out[name] = {"state": "offline",
+                              "why": "the %s session is down and the DB "
+                                     "flag says logged out - use the Leo "
+                                     "session button" % LEO_UNIT}
             continue
         p = pos.get(name)
         if p and now - p.get("ts", 0) < horizon:
@@ -1528,7 +1549,7 @@ letter-spacing:.06em;color:var(--dim);margin-bottom:6px}
     <h2>Bots &mdash; census + groups + missions</h2>
     <p class="note">DB rows are last-flushed values (A3/A5 staleness). &ldquo;live&rdquo; asks chat-tunnel <code>inspect</code> for the position right now (offline truth is db-search). The group badge is Leo's group; &ldquo;group&rdquo; checks any toon's own party/raid. <b>Click a toon's name to give them a mission.</b></p>
     <table id="bots"><thead><tr>
-      <th>toon</th><th>account</th><th>lvl</th><th>class</th><th>map</th><th>zone</th><th>online (DB)</th><th>guild</th><th>group</th><th>mission</th><th>xp/hr</th><th>lvl%</th><th>bags</th><th></th>
+      <th id="h-toon">toon</th><th id="h-account">account</th><th id="h-lvl">lvl</th><th id="h-class">class</th><th id="h-map">map</th><th id="h-zone">zone</th><th id="h-online">online (DB)</th><th id="h-guild">guild</th><th id="h-group">group</th><th id="h-mission">mission</th><th id="h-xphr">xp/hr</th><th id="h-lvlpct">lvl%</th><th id="h-bags">bags</th><th></th>
     </tr></thead><tbody></tbody></table>
     <div id="warnings" style="margin:6px 0"></div>
     <div id="toon-modal" class="modal" style="display:none"><div class="box" id="toon-modal-box"></div></div>
@@ -1642,6 +1663,35 @@ async function loadOverview(){
   return '<span class="off">&mdash;</span>';
 };
 let bagsData={};
+// THE SORT (operator 2026-12-01): click a header to sort, click
+// again to reverse. The column list mirrors the census row order.
+const SORT_COLS=['toon','account','lvl','class','map','zone','online','guild','group'];
+let sortBy=null, sortDir=1;
+function sortRows(rows){
+  if(!sortBy) return rows;
+  const idx=SORT_COLS.indexOf(sortBy);
+  if(idx<0) return rows;
+  return rows.slice().sort((a,b)=>{
+    let x=a[idx], y=b[idx];
+    if(sortBy==='lvl'||sortBy==='map'||sortBy==='online'||sortBy==='group'){
+      x=parseInt(x)||0; y=parseInt(y)||0;
+      return (x-y)*sortDir;
+    }
+    x=String(x||'').toLowerCase(); y=String(y||'').toLowerCase();
+    return (x<y?-1:x>y?1:0)*sortDir;
+  });
+}
+SORT_COLS.forEach((c,i)=>{
+  const h=$('h-'+c);
+  if(!h) return;
+  h.style.cursor='pointer'; h.title='click to sort by '+c;
+  h.onclick=()=>{
+    if(sortBy===c){ sortDir=-sortDir; } else { sortBy=c; sortDir=1; }
+    document.querySelectorAll('th').forEach(t=>t.textContent=t.textContent.replace(/ [\u25b4\u25be]/g,''));
+    h.textContent=h.textContent.replace(/ [\u25b4\u25be]/g,'')+(sortDir>0?' \u25be':' \u25b4');
+    loadOverview();
+  };
+});
 function lvlPctCell(name){
   // the level tracker (operator 2026-11-30): progress toward the next
   // level, from the once-a-minute DB poll
@@ -1686,7 +1736,7 @@ const row=(r)=>'<tr><td><a href="#" class="toonlink" data-name="'+esc(r[0])+'">'
     tb.innerHTML=row([c[0],c[1],c[2],c[4],c[5],c[6],c[9],'']);
   }
   if(d.ok){
-    for(const r of (d.rows||[])) tb.innerHTML+=row(r);
+    for(const r of sortRows(d.rows||[])) tb.innerHTML+=row(r);
     $('bots-note').textContent=(d.row_count||0)+' bot rows - '+d.caveat;
   if(o.live_silent){
     const ws=(o.world||{}).state==='silent'
@@ -1774,7 +1824,9 @@ async function openModal(name){
          +'<button id="modal-raw-send" class="warn">send</button>'
          +'<span id="modal-raw-out" class="note"></span>'
          +'<div style="margin-top:6px"><button id="op-maintenance">'
-         +'maintenance (repair / junk / reagents)</button></div></div>')
+         +'maintenance (repair / junk / reagents)</button> '
+         +'<button id="op-position">live position</button> '
+         +'<span id="op-position-out" class="note"></span></div></div>')
     +'<div class="sect"><b>chat with '+esc(name)+'</b>'
     +'<div id="modal-feed" style="max-height:220px;overflow-y:auto;'
     +'background:#10141a;border:1px solid var(--line);padding:4px;'
@@ -1842,6 +1894,18 @@ async function openModal(name){
       runMission(op,preset).finally(()=>{btn.disabled=false;btn.textContent=lbl;});
     };
   };
+  // the live position read, in the modal (was row-only)
+  const pb=$('op-position');
+  if(pb){pb.onclick=async()=>{
+    pb.disabled=true; $('op-position-out').textContent='probing...';
+    try{
+      const r=await jpost('/api/live',{bot:selToon,query:'position'});
+      $('op-position-out').textContent=(r.ok)
+        ? ('live: '+esc((r.result||{}).text||(r.result||{}).reply||JSON.stringify(r.result)))
+        : ('FAILED: '+((r.error||{}).message||JSON.stringify(r.error||r)));
+    }catch(e){ $('op-position-out').textContent='FAILED: '+e; }
+    pb.disabled=false;
+  };}
   const mtb=$('op-maintenance');
   if(mtb){mtb.dataset.label=mtb.textContent;confirmable(mtb,'maintenance');
     mtb.addEventListener('click',()=>{ if(mtb.disabled)return;

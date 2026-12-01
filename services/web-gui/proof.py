@@ -392,8 +392,8 @@ def main():
               all(x in page for x in
                   ('id="panel-bots"', 'id="panel-feed"', 'id="panel-catalog"')))
         check("page has the toon modal + fleet controls + new columns",
-              'id="toon-modal"' in page and "<th>mission</th>" in page
-              and "<th>xp/hr</th>" in page and 'id="panic"' in page
+              'id="toon-modal"' in page and '<th id="h-mission">' in page
+              and '<th id="h-xphr">' in page and 'id="panic"' in page
               and 'id="fleet-online"' in page and 'id="fleet-offline"' in page
               and 'id="tab-audit"' in page and "Click a toon's name" in page)
         # the SERVED script must parse: Python processes the source's
@@ -741,6 +741,18 @@ def main():
         st, ov, _ = http("GET", base + "/api/overview")
         check("the overview exposes leo's name (the modal special-case)",
               ov.get("leo_name") == "Leo", str(ov.get("leo_name")))
+
+        req_pg2 = urllib.request.Request(base + "/")
+        with urllib.request.urlopen(req_pg2, timeout=30) as r:
+            pg2 = r.read().decode()
+        check("the table is SORTABLE (clickable headers + the sorter)",
+              "h-toon" in pg2 and "h-zone" in pg2 and "sortRows" in pg2
+              and "SORT_COLS" in pg2,
+              "the sort machinery must ship on the page")
+        check("the modal ships the live-position button",
+              "op-position" in pg2, "the modal position button")
+
+
         # the LEVEL TRACKER (operator 2026-11-30): the 60s DB poll fills
         # overview.levels; Ayla is 41% toward level 31
         def _lvl():
@@ -756,6 +768,14 @@ def main():
             _t.sleep(1)
         check("the level tracker fills from the 60s DB poll (Ayla 41% to lvl 31)",
               bool(ov2), json.dumps((ov or {}).get("levels", {}))[:160])
+        ovx = ov2 or ov
+        ltruth2 = ((ovx.get("truth") or {}).get("Leo") or {})
+        check("leo's truth reads the DB flag when the session reads down "
+              "(live: 'Leo is seen up in game, but the table shows him "
+              "as down')",
+              ltruth2.get("state") == "live"
+              and "in-game" in ltruth2.get("why", ""),
+              json.dumps(ltruth2))
         # NOTE: the truth-cell special case (Leo's truth = the session
         # state, unit-proven: api_truth({'rows': [['Leo', ...]]}) fires
         # only when Leo's row is in the GUI census. In THIS fixture Leo
