@@ -155,15 +155,25 @@ class Tunnel:
 
 
 def s_nowait(t):
-    # NOWAIT: a UI send behind a full per-bot queue answers INSTANTLY
-    # busy (the lockup killer: 'after 2 commands it just locks up').
+    # QUEUE SEMANTICS (2026-12-02 queue+drainer redesign): a send behind a
+    # live pending NEVER blocks the caller - it returns immediately with
+    # status 'queued' and the drainer pumps it when the slot frees.
+    # nowait is accepted and ignored (queueing IS the fast path).
     r = t.call("send_command", {"bot": "Mog", "cmd": "nc ?"})
     check(r["ok"], "setup send: %r" % r)
+    t0 = time.time()
     r2 = t.call("send_command", {"bot": "Mog", "cmd": "nc ?",
                                  "nowait": True})
-    check(r2["ok"] is False and "busy" in r2.get("error", ""),
-          "a nowait send behind a full queue must refuse busy "
-          "INSTANTLY: %r" % r2)
+    dt = time.time() - t0
+    check(r2["ok"] and dt < 1.0
+          and r2["result"].get("status") == "queued",
+          "a send behind a live pending must return 'queued' instantly "
+          "(%.2fs): %r" % (dt, r2))
+    ev = t.call("get_recent_events", {"limit": 20})["result"]["events"]
+    live = [e for e in ev if e.get("direction") == "sent"
+            and e.get("status") == "pending" and e.get("target") == "Mog"]
+    check(len(live) == 1, "expected exactly ONE live pending, saw %d"
+          % len(live))
     t.call("abort", {})
 
 
@@ -201,116 +211,135 @@ def s_channel_lines(t):
 
 
 def s_perbot_queue(t):
-    # 1. a second command for the same bot QUEUES: it does not create a
-    # second live pending (no bind-steal), and it sends after the first
-    # reply lands, binding to its OWN reply.
+    # 1. a second command for the same bot QUEUES at the edge (returns
+    # instantly), creates no second live pending (no bind-steal), and the
+    # drainer pumps it only after the first reply lands - it then binds to
+    # its OWN reply.
     cid1 = t.send("Gau", "who")
-    out = {}
+    r2 = t.call("send_command", {"bot": "Gau", "cmd": "wts"})
+    check(r2["ok"] and r2["result"].get("status") == "queued",
+          "second same-bot send must return 'queued', not block: %r" % r2)
+    cid2 = r2["result"]["correlation_id"]
 
-    def queued():
-        out["cid2"] = t.send("Gau", "wts")
-
-    th = threading.Thread(target=queued, daemon=True)
-    th.start()
-    time.sleep(0.8)
-    # the queued send must still be waiting: cid2 not issued yet
-    check("out" not in out or "cid2" not in out,
-          "second same-bot send created a second live pending")
-    ev = t.call("get_recent_events", {"limit": 20})["result"]["events"]
-    live = [e for e in ev if e.get("direction") == "sent"
-            and e.get("status") == "pending" and e.get("target") == "Gau"]
-    check(len(live) == 1, "expected exactly ONE live pending, saw %d"
-          % len(live))
+    def live_pending():
+        ev = t.call("get_recent_events", {"limit": 20})["result"]["events"]
+        return [e for e in ev if e.get("direction") == "sent"
+                and e.get("status") == "pending" and e.get("target") == "Gau"]
+    t.wait_for(lambda: len(live_pending()) == 1, 5,
+               "the drainer pumping exactly one head pending")
+    check(len(live_pending()) == 1,
+          "expected exactly ONE live pending, saw %d" % len(live_pending()))
     t.reply("Gau", "answer to who")
     t.sync("answer to who")
-    th.join(timeout=8)
-    check("cid2" in out, "queued send never completed after the reply")
+    r1 = t.wait_for(lambda: t.get_reply(cid1)["reply"], 5, "first reply")
+    t.wait_for(lambda: t.get_reply(cid2)["sent"].get("status") == "pending",
+               5, "the drainer pumping the queued command after the reply")
     t.reply("Gau", "answer to wts")
     t.sync("answer to wts")
-    r1 = t.wait_for(lambda: t.get_reply(cid1)["reply"], 5, "first reply")
-    r2 = t.wait_for(lambda: t.get_reply(out["cid2"])["reply"], 5,
-                    "queued command's reply")
+    r2r = t.wait_for(lambda: t.get_reply(cid2)["reply"], 5,
+                     "queued command's reply")
     check(r1["matched_correlation_id"] == cid1,
           "reply 1 bound to the wrong command")
-    check(r2["matched_correlation_id"] == out["cid2"],
+    check(r2r["matched_correlation_id"] == cid2,
           "the QUEUED command's reply bound to the wrong command")
-    check(r2["command"] == "answer to wts",
+    check(r2r["command"] == "answer to wts",
           "the queued command's reply text mismatched")
 
 
 def s_perbot_ttm_release(t):
-    # 2. the TTM timeout releases the queue: an unanswered pending sweeps
-    # (WINDOW=3s here), the queued command then sends and binds.
+    # 2. the WINDOW sweep of an unanswered head FLUSHES the backlog in one
+    # move (queued items marked 'timeout') - one unresponsive bot does not
+    # burn WINDOW x queue-depth.
     t.send("Gau", "who")
-    out = {}
-
-    def queued():
-        out["res"] = t.call("send_command", {"bot": "Gau", "cmd": "wts"})
-
-    th = threading.Thread(target=queued, daemon=True)
-    th.start()
-    time.sleep(0.8)
-    # NO reply for the first pending: the WINDOW sweep (3s) is the only
-    # release. The queued send completes once the slot frees; ONLY THEN
-    # does the reply land (feeding it earlier would legitimately bind it
-    # to the still-live first pending).
-    th.join(timeout=10)
-    check("res" in out and out["res"]["ok"],
-          "queued send did not complete after the TTM sweep: %r"
-          % (out.get("res") or {}))
-    t.reply("Gau", "answer to wts")
-    t.sync("answer to wts")
-    r = t.wait_for(lambda: t.get_reply(out["res"]["result"]
-                                       ["correlation_id"])["reply"],
-                   5, "the TTM-released command's reply")
-    check(r["command"] == "answer to wts",
-          "the TTM-released command's reply bound to the wrong text")
+    r2 = t.call("send_command", {"bot": "Gau", "cmd": "wts"})
+    cid2 = r2["result"]["correlation_id"]
+    t.wait_for(lambda: t.get_reply(cid2)["sent"].get("status") == "timeout",
+               WINDOW + 6, "the backlog flush after the head's sweep")
+    st = t.get_reply(cid2)["sent"]["status"]
+    check(st == "timeout",
+          "queued backlog must be flushed on the head's sweep, saw %r" % st)
 
 
 def s_perbot_starvation(t):
-    # 3. the PR #160 starvation trap, WITHOUT the drain: the farm keeper's
-    # leftover unanswered pending + the vendor leg's 's vendor' - the new
-    # command queues, the TTM sweep frees the slot, the sell reply binds
-    # to the SELL command. No drain step anywhere.
+    # 3. the PR #160 starvation trap under queue semantics: the keeper's
+    # leftover pending + the vendor leg - the leftover sweeps at WINDOW,
+    # the sell command is FLUSHED (never sent), and a late sell reply
+    # binds to NOTHING (no steal, no starvation).
     t.send("Ayla", "nc +new rpg,-follow")     # the keeper's leftover
-    out = {}
-
-    def vendor():
-        out["res"] = t.call("send_command", {"bot": "Ayla",
-                                             "cmd": "s vendor"})
-
-    th = threading.Thread(target=vendor, daemon=True)
-    th.start()
-    time.sleep(0.8)
-    # NO drain, NO reply for the leftover: the WINDOW sweep (3s) is the
-    # only release; the sell reply lands only AFTER the sell command has
-    # actually gone out
-    th.join(timeout=10)
-    check("res" in out and out["res"]["ok"],
-          "the vendor send starved behind the leftover pending: %r"
-          % (out.get("res") or {}))
+    r = t.call("send_command", {"bot": "Ayla", "cmd": "s vendor"})
+    cid = r["result"]["correlation_id"]
+    t.wait_for(lambda: t.get_reply(cid)["sent"].get("status") == "timeout",
+               WINDOW + 6, "the flushed vendor leg after the sweep")
     t.reply("Ayla", "sold 12 items")
     t.sync("sold 12 items")
-    r = t.wait_for(lambda: t.get_reply(out["res"]["result"]
-                                       ["correlation_id"])["reply"],
-                   5, "the sell evidence")
-    check(r["command"] == "sold 12 items",
-          "the sell evidence bound to the wrong command (steal class)")
+    r2 = t.get_reply(cid)
+    check(r2["reply"] is None,
+          "a flushed (never-sent) command must never capture a reply: %r"
+          % (r2,))
 
 
 def s_perbot_parallel(t):
-    # 4. two different bots run fully parallel: one bot's queue never
-    # delays another bot's send.
+    # 4. two different bots run fully parallel: one bot's held slot never
+    # delays another bot's pump.
     t.send("Gau", "who")            # Gau holds a live pending
     t0 = time.time()
-    cid = t.send("Mog", "wts")       # Mog must NOT queue behind Gau
+    r = t.call("send_command", {"bot": "Mog", "cmd": "wts"})
     dt = time.time() - t0
-    check(dt < 2.0, "Mog's send queued behind Gau's pending (%.1fs)" % dt)
+    check(r["ok"] and r["result"].get("status") == "queued" and dt < 1.0,
+          "Mog's send blocked behind Gau's pending (%.2fs): %r" % (dt, r))
+    cid = r["result"]["correlation_id"]
+    t.wait_for(lambda: t.get_reply(cid)["sent"].get("status") == "pending",
+               5, "Mog pumped despite Gau's live pending")
     t.reply("Mog", "answer to wts")
     t.sync("answer to wts")
-    r = t.wait_for(lambda: t.get_reply(cid)["reply"], 5, "Mog's reply")
-    check(r["matched_correlation_id"] == cid,
+    r3 = t.wait_for(lambda: t.get_reply(cid)["reply"], 5, "Mog's reply")
+    check(r3["matched_correlation_id"] == cid,
           "Mog's reply bound to the wrong command")
+
+
+def s_broadcast_latency(t):
+    # ACCEPTANCE (2026-12-02 proposal): a fleet broadcast returns in
+    # ~N x PACE even with every slot held - queue at the edge, sequence at
+    # the pump. The old caller-side queue-wait serialized to minutes.
+    bots = ["Ayla", "Locke", "Gau", "Mog"]
+    for b in bots:
+        t.send(b, "who")            # hold every slot with a live pending
+    t0 = time.time()
+    cids = []
+    for b in bots:
+        r = t.call("send_command", {"bot": b, "cmd": "wts"})
+        assert r["ok"], r
+        cids.append(r["result"]["correlation_id"])
+    dt = time.time() - t0
+    check(dt < 2.0, "broadcast of %d held-slot sends took %.2fs - the "
+          "caller must never pay the queue wait (wire time is N x PACE)"
+          % (len(bots), dt))
+    ev = t.call("get_recent_events", {"limit": 60})["result"]["events"]
+    live = [e for e in ev if e.get("direction") == "sent"
+            and e.get("status") == "pending"]
+    check(len(live) <= len(bots),
+          "more live pendings than bots - the bind-steal class re-opened")
+    t.call("abort", {})
+    ev2 = t.call("get_recent_events", {"limit": 60})["result"]["events"]
+    q = [e for e in ev2 if e.get("correlation_id") in cids]
+    check(len(q) == len(cids)
+          and all(e.get("status") in ("queued", "timeout") for e in q),
+          "queued commands lost or left dangling: %r"
+          % [(e.get("correlation_id"), e.get("status")) for e in q])
+
+
+def s_coalesce(t):
+    # latest-wins coalescing: a queued CONTROL command replaces a queued
+    # predecessor of the same class - a stale control order never executes.
+    t.send("Ayla", "who")            # hold the slot so nothing pumps yet
+    r1 = t.call("send_command", {"bot": "Ayla", "cmd": "nc -follow"})
+    r2 = t.call("send_command", {"bot": "Ayla", "cmd": "nc +grind"})
+    cid1 = r1["result"]["correlation_id"]
+    st1 = t.get_reply(cid1)["sent"]["status"]
+    check(st1 == "superseded",
+          "a queued control command must supersede its stale same-class "
+          "predecessor, saw %r" % st1)
+    t.call("abort", {})
     # clean up Gau's pending so the next scenario starts empty
     t.reply("Gau", "answer to who")
     t.sync("answer to who")
@@ -609,7 +638,7 @@ SCENARIOS = [
     ("channel - /-commands pass verbatim", s_channel_lines),
     ("abort - the operator abort releases stuck pendings", s_abort),
     ("markup - WoW color/link codes stripped from display text", s_markup),
-    ("nowait - a UI send behind a full queue refuses busy instantly", s_nowait),
+    ("queue - a send behind a live pending returns 'queued' instantly", s_nowait),
     ("interleaved - per-bot binding, out-of-order replies", s_interleaved),
     ("garbled - junk lines never consume a match", s_garbled),
     ("late - past-window reply never falsely binds", s_late),
@@ -621,14 +650,18 @@ SCENARIOS = [
     ("verify - delivery + garble check against the chat log", s_verify),
     ("allowlist - non-roster send refused, non-roster chatter dropped", s_allowlist),
     ("inspect - [System] replies correlate, channels never cross-steal", s_inspect),
-    ("perbot-queue - a second same-bot send queues, no bind-steal",
-     s_perbot_queue),
-    ("perbot-ttm - the TTM timeout releases the queue; the queued send binds",
+    ("perbot-queue - a queued same-bot send pumps after the reply, binds "
+     "its own reply, no bind-steal", s_perbot_queue),
+    ("perbot-ttm - the WINDOW sweep of the head FLUSHES the backlog",
      s_perbot_ttm_release),
-    ("perbot-starvation - the #160 vendor-leg trap runs green WITHOUT a drain",
-     s_perbot_starvation),
-    ("perbot-parallel - one bot's queue never delays another bot",
+    ("perbot-starvation - the #160 trap under queue semantics: flushed leg "
+     "never captures a reply", s_perbot_starvation),
+    ("perbot-parallel - one bot's held slot never delays another bot",
      s_perbot_parallel),
+    ("broadcast - fleet send with all slots held returns in ~N x PACE, "
+     "nothing lost", s_broadcast_latency),
+    ("coalesce - a queued control command supersedes its stale same-class "
+     "predecessor", s_coalesce),
 ]
 
 

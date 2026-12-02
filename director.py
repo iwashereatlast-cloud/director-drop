@@ -171,7 +171,7 @@ SKILLS = {129: "firstaid", 164: "bs", 165: "lw", 171: "alchemy", 182: "herb",
 WHITELIST = ("nc", "co", "cs", "gb", "sendmail", "summon", "talents",
             "equip", "maintenance",
              "mail", "lfg", "roll", "stats",
-             "rpg", "follow", "stay", "attack", "release",
+             "rpg", "follow", "stay", "attack", "release", "grind",
              "position", "go", "buff",
              "quests", "share", "leave",
              "trainer", "craft",
@@ -1053,6 +1053,14 @@ def _teleport_leg(bot, tx, ty, tmap, name, master, timeout=30):
     never trusts the order alone."""
     t0 = time.time()
     say(master, "%s is travelling to %s." % (bot, name))
+    # A teleported bot with +follow runs straight back to its master
+    # (live 2026-12-02: 'bots running back to leo when teleported'). The
+    # 2026-12-01 no-touch rule stands for everything else - disarm ONLY
+    # follow around the teleport.
+    try:
+        send_order(bot, "nc -follow")
+    except Exception:
+        pass
     send_order(bot, "travel %s" % name)
     while time.time() - t0 < timeout:
         time.sleep(3)
@@ -2287,7 +2295,7 @@ def execute(orders, bots, pace, dry, master=None):
 
 
 
-def submit_orders(orders, master=None, trusted=()):
+def submit_orders(orders, master=None, trusted=(), nowait=False):
     """Programmatic order seam (the web-gui mission forms - roadmap
     web-gui/2 contract, 2026-11-13): the SAME rails as execute() -
     expand_orders, validate(), the lease registry, mission threads,
@@ -2302,7 +2310,15 @@ def submit_orders(orders, master=None, trusted=()):
     reconciler: an answered position probe is proof of life). They join
     the online gate - the A5-stale DB flag alone must never hide a bot
     that just answered a probe (live 2026-11-16). Every other rail
-    (whitelist, lease, membership...) applies unchanged."""
+    (whitelist, lease, membership...) applies unchanged.
+
+    nowait: forwarded to send_order - the CALLER's manual button presses
+    fast-fail on a busy bot instead of queueing behind its live pending
+    (live 2026-12-02: 'the other commands tend to hang' - inspect probes
+    skip the queue entirely, whispers did not). Mission threads started
+    here keep their own blocking sends; only this entry seam's direct
+    sends are affected."""
+
     bots = census(online_only=True)
     if trusted:
         allof = census(online_only=False)
@@ -2327,7 +2343,7 @@ def submit_orders(orders, master=None, trusted=()):
             # every rewrite (live: disbands went out as GM removes)
             r["cmd"] = str(o.get("cmd", ""))
             try:
-                res = send_order(str(o["bot"]), str(o["cmd"]))
+                res = send_order(str(o["bot"]), str(o["cmd"]), nowait=nowait)
                 r["status"], r["detail"] = "sent", res["line"]
             except Exception as e:
                 r["status"], r["detail"] = "failed", str(e)
@@ -2706,7 +2722,9 @@ def _patrol(state):
             adds.append({"bot": name, "cmd": "bot add"})
             pending.add(name)
         elif info.get("online") and name in pending:
-            arms.append({"bot": name, "cmd": "nc -new rpg,+grind,-follow"})
+            # operator 2026-12-02: the grind arm is the mod's own
+            # '/w <bot> grind' function, not the nc strategy line
+            arms.append({"bot": name, "cmd": "grind"})
             pending.discard(name)
     for o in adds:
         print("presence: patrol - %s is offline; bringing it online" % o["bot"])

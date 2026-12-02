@@ -508,11 +508,14 @@ def main():
               any("arrived at BootyBay" in r for r in reported), reported)
         check("mission narrated the journey",
               any("is travelling to BootyBay" in r for r in reported), reported)
-        # RE-MARKED (operator 2026-12-01: 'idle the bots before teleport -
-        # remove that, keep them in the state they were'): a travel
-        # mission sends NO nc strategy lines at all, only the move.
-        check("travel touches no strategy state (no nc lines around the tele)",
-              not any(l.startswith("/w Ayla nc ") for l in fifo_lines),
+        # RE-MARKED (operator 2026-12-01: 'keep them in the state they
+        # were') + 2026-12-02 ('bots running back to leo when teleported'):
+        # a travel mission sends NO strategy changes except the single
+        # 'nc -follow' disarm (a teleported follower runs back to Leo).
+        nc_lines = [l for l in fifo_lines if l.startswith("/w Ayla nc ")]
+        check("travel touches no strategy state (only the follow disarm "
+              "around the tele)",
+              all("nc -follow" in l for l in nc_lines) and len(nc_lines) <= 1,
               fifo_lines[-6:])
         check("audit records the leg as TRAVEL",
               "TRAVEL" in open(director.AUDIT).read(), None)
@@ -719,10 +722,18 @@ def main():
         check("say() wrote /w Cecil via the tunnel",
               "/w Cecil aye, moving out" in fifo_lines, fifo_lines)
         director.say("Cecil", "moving to Booty Bay. | executed: /w Golbez go travel Booty Bay")
+        # whispers queue at the edge and the drainer pumps them when the
+        # bot's slot frees - wait for the write instead of racing it
+        stripped = False
+        for _ in range(50):
+            if any("/w Cecil moving to Booty Bay. ; executed:" in l
+                   and "|" not in l.split(":", 1)[-1][:2]
+                   for l in fifo_lines[-3:]):
+                stripped = True
+                break
+            time.sleep(0.1)
         check("say() strips the WoW escape char (pipes garble/drop the whisper)",
-              any("/w Cecil moving to Booty Bay. ; executed:" in l
-                  and "|" not in l.split(":", 1)[-1][:2] for l in fifo_lines[-2:]),
-              fifo_lines[-2:])
+              stripped, fifo_lines[-3:])
 
         print("== 6b. human whispers land as tunnel events (the daemon's input feed) ==")
         cursor = director.tunnel("get_events_since", after_id=0, limit=1000)["last_id"]

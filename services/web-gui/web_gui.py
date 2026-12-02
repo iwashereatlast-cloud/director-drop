@@ -183,7 +183,11 @@ STATE_PRESETS = {
     # combat-grind state, not a questing state):
     # 'tune grind. it should REMOVE new rpg
     #  (grind = nc -new rpg,+grind,-follow)'
-    "grind": ("nc -new rpg,+grind,-follow",),
+    # operator 2026-12-02: grind is the mod's own function -
+    # '/w <bot> grind' (a bare 'grind' whisper), NOT the nc strategy
+    # line; the nc ? readback still shows 'grind' so the keeper's
+    # marker check is unchanged
+    "grind": ("grind",),
     "quest": ("nc +new rpg,+quest,-grind,-gather,-follow",),
     # operator PROVEN sequence (live 2026-11-24, executed by hand from
     # Golbez in Westfall: 'nc +new rpg,-follow' then 'rpg do gather' =
@@ -1370,7 +1374,7 @@ def api_mission(bot, op, dest, payload=None):
         orders = [{"bot": t, "cmd": "vendor %s" % dest.strip()}
                   for t in flagged]
         results = d.submit_orders(orders, master=LEO,
-                                  trusted=_trusted_live())
+                                  trusted=_trusted_live(), nowait=True)
         ok = any(r.get("status") in ("started", "sent") for r in results)
         _audit("mission", "ALL vendor_all %s -> %s"
                % (dest, "; ".join("%s:%s" % (r.get("status"),
@@ -1406,6 +1410,10 @@ def api_mission(bot, op, dest, payload=None):
         paced = []
         for c in STATE_PRESETS[preset]:
             try:
+                # NO nowait here: a multi-command preset is a sequenced
+                # leg - command 2 legitimately waits out command 1's
+                # pending (the #181 doctrine: fast-fail is for the
+                # operator's rapid-fire single whispers, not presets)
                 paced.extend(d.submit_orders(
                     [{"bot": bot, "cmd": c}], master=LEO,
                     trusted=_trusted_live()))
@@ -1450,8 +1458,11 @@ def api_mission(bot, op, dest, payload=None):
             return {"ok": True, "queried_at": _now(), "results": [],
                     "note": "%s is not in a group" % LEO}
         orders = [{"bot": m, "cmd": "group remove"} for m in members]
+        # nowait: a broadcast never queue-waits behind a held slot
+        # (live 2026-12-02: 40 bots x 10s queue = a 5-minute page hang;
+        # at 7 whispers/s the writes themselves are ~6s - busy bots skip)
         results = d.submit_orders(orders, master=LEO,
-                                  trusted=_trusted_live())
+                                  trusted=_trusted_live(), nowait=True)
         ok = any(r.get("status") in ("started", "sent") for r in results)
         _audit("mission", "ALL disband -> %s"
                % "; ".join("%s:%s" % (r.get("status"),
@@ -1474,42 +1485,35 @@ def api_mission(bot, op, dest, payload=None):
         # master commands (.playerbots bot add/remove) - validate() checks
         # the census state itself (refuses add-if-online / remove-if-offline)
         cmd = "bot add" if op == "online" else "bot remove"
-        # TRUTH OVER FLAG, offline direction (live 2026-11-27: bring Ayla
-        # online, ask to go offline 5s later -> 'already offline' while
-        # she stood in-game - this build's DB flag lags minutes behind a
-        # login). If the flag would refuse the remove but the probe truth
-        # says the bot is LIVE, send the master command directly, bypassing
-        # validate's census gate, with the override on the audit record.
+        # TRUTH OVER FLAG, offline direction (live 2026-11-27 + 2026-12-02:
+        # 'take offline sends 0 orders on some bots' - the DB flag lags
+        # minutes on BOTH edges, so validate's 'already offline' census
+        # gate refuses removes for bots the flag wrongly shows offline).
+        # The operator pressing TAKE OFFLINE is the intent - send the
+        # master command directly, bypassing the census gate, audited.
         if op == "offline" and bot != "ALL":
-            cen = db_call("get_online_census", {"account_like": CENSUS})
-            flag = None
-            for r0 in (cen.get("rows") or []):
-                if r0[0] == bot:
-                    flag = str(r0[6]) == "1"
-                    break
-            tr = api_truth(cen)
-            # ONLY the disagreement: flag says OFFLINE but the probe truth
-            # says LIVE (the DB flag lags behind a login on this build).
-            # flag=online goes through validate's normal gate.
-            if flag is False and \
-                    (tr.get("truth") or {}).get(bot, {}).get("state") == "live":
-                line = ".playerbots bot remove %s" % bot
-                r = tunnel_call("send_command", {"bot": LEO, "cmd": line, "nowait": True})
-                okk = bool(r.get("ok"))
-                _audit("mission", "%s offline (truth override: probe "
-                       "answered, DB flag lagged) -> %s"
-                       % (bot, (r.get("result") or {}).get("line", "?")))
-                _receipt_note(bot, line, "sent" if okk else "failed")
-                return {"ok": okk, "queried_at": _now(),
-                        "note": "truth override: the probe truth said "
-                                "live, the DB flag lagged - sent directly",
-                        "result": r.get("result") or r}
+            line = ".playerbots bot remove %s" % bot
+            r = tunnel_call("send_command", {"bot": LEO, "cmd": line,
+                                             "nowait": True})
+            okk = bool(r.get("ok"))
+            _audit("mission", "%s offline (operator intent over the stale "
+                   "DB flag) -> %s"
+                   % (bot, (r.get("result") or {}).get("line", "?")))
+            _receipt_note(bot, line, "sent" if okk else "failed")
+            return {"ok": okk, "queried_at": _now(),
+                    "note": "sent directly - the DB flag lags; the button "
+                            "press is the gate",
+                    "result": r.get("result") or r}
         orders = [{"bot": bot, "cmd": cmd}]
     else:                                          # standdown (nc doctrine)
         orders = [{"bot": bot, "cmd": "nc -new rpg,-grind,-quest,-gather,-follow"}]
     try:
+        # the manual single-whisper ops fast-fail on a busy bot
+        # (live 2026-12-02: whispers queued behind the bot's live pending
+        # and the press hung; inspect probes skip the queue, whispers
+        # must answer instantly too - mission threads keep blocking sends)
         results = d.submit_orders(orders, master=LEO,
-                                  trusted=_trusted_live())
+                                  trusted=_trusted_live(), nowait=True)
     except Exception as e:
         return {"ok": False, "queried_at": _now(),
                 "error": {"code": "director_error",

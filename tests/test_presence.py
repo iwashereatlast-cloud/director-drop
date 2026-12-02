@@ -166,7 +166,7 @@ st = {"last_patrol": 0}
 director._patrol(st)
 check("patrol: an offline unit gets bot add (not the grind arm yet)",
       (("Golbez", "bot add") in sent
-       and ("Golbez", "nc +new rpg,+grind,-follow") not in sent), True)
+       and ("Golbez", "grind") not in sent), True)
 check("patrol: a leased unit is left to its mission",
       not any(b == "Marle" for b, c in sent), True)
 check("patrol: hand-play toons are never touched",
@@ -178,7 +178,7 @@ check("patrol: the add is remembered for the arm phase",
 st["last_patrol"] = 0                # force the next round
 director._patrol(st)
 check("patrol: once census confirms online, the grind arm goes out",
-      ("Golbez", "nc +new rpg,+grind,-follow") in sent, True)
+      ("Golbez", "grind") in sent, True)
 check("patrol: the pending arm is cleared after sending",
       st["pending_arms"] == set(), True)
 sent2 = list(sent)
