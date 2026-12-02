@@ -1109,10 +1109,11 @@ def main():
               sum(1 for e in au1.get("entries", [])
                   if "ALL" in (e.get("detail") or "")) >= 2,
               json.dumps(au1.get("entries", [])[-2:])[:200])
-        # fleet all-OFFLINE (live 2026-12-02: 'all offline only works on 3
-        # bots then just crashes'): the response must be a well-formed 200
-        # with one result per expanded toon - a crash mid-loop would kill
-        # the handler and reset the connection
+        # fleet all-OFFLINE = a REAL master logout (operator 2026-12-02:
+        # 'if i want all the bots down, i want Leo down too, but he has
+        # to log out, not just disappear - the chat command /logout').
+        # One '/logout' line from Leo's session cascades the fleet down -
+        # no per-bot removes, no stale-flag skips, no mid-loop crash.
         try:
             st, foff, _ = http("POST", base + "/api/mission",
                                {"bot": "ALL", "op": "offline"})
@@ -1120,12 +1121,32 @@ def main():
             foff_detail = json.dumps(foff)[:200]
         except Exception as e:
             st, foff, foff_ok, foff_detail = 0, {}, False, "CRASH: %r" % e
-        n_results = len(foff.get("results", []))
-        check("fleet all-offline answers 200 ok with a result per toon "
-              "(no mid-loop crash)",
-              foff_ok and n_results >= 4
-              and all(r.get("status") for r in foff.get("results", [])),
-              "status=%s results=%d %s" % (st, n_results, foff_detail))
+        check("fleet all-offline answers 200 ok (no mid-loop crash)",
+              foff_ok, "status=%s %s" % (st, foff_detail))
+        logout_sent = False
+        for _ in range(10):
+            time.sleep(0.5)
+            st, ev, _ = http("GET", base + "/api/events?after_id=0&limit=1000")
+            lines = [x.get("raw_line") or x.get("command") or ""
+                     for x in (ev.get("result") or {}).get("events", [])
+                     if x.get("direction") == "sent"]
+            if any(l.strip() == "/logout" for l in lines):
+                logout_sent = True
+                break
+        check("fleet all-offline sends ONE /logout chat line from Leo "
+              "(master logout cascades the fleet - no per-bot removes)",
+              logout_sent,
+              "no /logout line in sent events")
+        relogin = False
+        for _ in range(24):
+            time.sleep(0.5)
+            st, au, _ = http("GET", base + "/api/audit?limit=200")
+            if any("re-login" in (e.get("detail") or "")
+                   for e in au.get("entries", [])):
+                relogin = True
+                break
+        check("all-offline logs Leo back IN after a few seconds (audited)",
+              relogin, "no re-login audit entry within 12s")
         http("POST", base + "/api/abort")
 
         # a fleet whisper broadcast must NOT queue-wait behind held slots
@@ -1549,6 +1570,11 @@ def main():
         check("the keeper never pings an offline bot (Cecil has a desired "
               "state but flag 0)", not cecil_asks,
               json.dumps(cecil_asks)[:160])
+        st, kov2, _ = http("GET", kbase + "/api/overview")
+        check("an offline bot's desired state is DROPPED (offline = reset "
+              "to default - the keeper stops directing it)",
+              "cecil" not in (kov2.get("states") or {}),
+              json.dumps(kov2.get("states"))[:160])
         st, kov, _ = http("GET", kbase + "/api/overview")
         ks = kov.get("state_keeper") or {}
         check("overview exposes the keeper stats (rounds/drifted)",

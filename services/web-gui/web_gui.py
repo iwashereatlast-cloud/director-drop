@@ -333,7 +333,15 @@ def _state_keeper():
             checked = unverified = busy = drifted = reasserted = 0
             for key, rec in sorted(snap.items()):
                 if key not in online:
-                    continue          # offline: skip, never ping
+                    # OFFLINE = RESET TO DEFAULT (operator 2026-12-02): a
+                    # bot that went offline drops its desired state - the
+                    # keeper must never keep whisper-directing a dead bot
+                    if key in STATES:
+                        _state_clear(key)
+                        _audit("keeper", "%s went offline - desired state "
+                               "dropped (offline = reset to default)"
+                               % key)
+                    continue          # never ping an offline bot
                 name = names.get(key, key.capitalize())
                 r = tunnel_call("send_command",
                                 {"bot": name, "cmd": "nc ?", "nowait": True})
@@ -1423,8 +1431,32 @@ def _op_offline(bot, d):
                 "note": "sent directly - the DB flag lags; the button "
                         "press is the gate",
                 "result": r.get("result") or r}
-    return _submit_tail(bot, "offline", None,
-                        [{"bot": bot, "cmd": "bot remove"}], d)
+    # ALL offline = a REAL master logout (operator 2026-12-02: 'if i want
+    # all the bots down, i want Leo down too, but he has to LOG OUT, not
+    # just disappear - the chat command /logout'). A master logout
+    # cascades every bot offline with him - one line, no per-bot removes,
+    # no stale-flag skips. Bring everyone back with the Leo session button.
+    if bot == "ALL":
+        r = tunnel_call("send_command", {"bot": LEO, "cmd": "/logout",
+                                         "nowait": True})
+        okk = bool(r.get("ok"))
+        _audit("mission", "ALL offline -> /logout (master logout cascades "
+               "the fleet) -> %s"
+               % ((r.get("result") or {}).get("line", "?")))
+
+        def _relogin():
+            # operator 2026-12-02: all-offline logs Leo OUT, waits a few
+            # seconds, then logs him back IN (the session unit start) -
+            # the fleet follows the master both ways
+            time.sleep(5)
+            res = leo_action("start")
+            _audit("mission", "ALL offline follow-up: Leo re-login (start "
+                   "%s) -> ok=%s" % (LEO_UNIT, res.get("ok")))
+        threading.Thread(target=_relogin, daemon=True).start()
+        return {"ok": okk, "queried_at": _now(),
+                "note": "Leo is logging out (master logout takes every bot "
+                        "down with him); logging him back in after ~5s",
+                "result": r.get("result") or r}
 
 
 _MISSION_HANDLERS = {"status": lambda b, o, de, p, d: _op_status(b, d),
