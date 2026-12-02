@@ -1723,6 +1723,40 @@ function xphr(name){const p=((overview.progress||{}).rows)||[];
   for(const r of p){if(r[0]===name)return r[7]}return null}
 function gold(name){const w=((overview.wallets||{}).rows)||[];
   for(const r of w){if(r[0]===name)return parseInt(r[3])||0}return 0}
+// THE SORT (operator 2026-12-01): click a header to sort, click
+// again to reverse. The column list mirrors the census row order.
+// The sort state and the header bindings live at TOP LEVEL: binding them
+// inside loadOverview re-ran the 'let sortBy=null' on every refresh, so
+// a click set the arrow but the re-render reset the key and nothing
+// sorted (live 2026-12-02: 'the arrow changes position, nothing else').
+const SORT_COLS=['toon','account','lvl','class','map','zone','online','guild','group'];
+let sortBy=null, sortDir=1;
+function sortRows(rows){
+  if(!sortBy) return rows;
+  const idx=SORT_COLS.indexOf(sortBy);
+  if(idx<0) return rows;
+  return rows.slice().sort((a,b)=>{
+    let x=a[idx], y=b[idx];
+    if(sortBy==='lvl'||sortBy==='map'||sortBy==='online'||sortBy==='group'){
+      x=parseInt(x)||0; y=parseInt(y)||0;
+      return (x-y)*sortDir;
+    }
+    x=String(x||'').toLowerCase(); y=String(y||'').toLowerCase();
+    return (x<y?-1:x>y?1:0)*sortDir;
+  });
+}
+SORT_COLS.forEach((c)=>{
+  const h=$('h-'+c);
+  if(!h) return;
+  h.style.cursor='pointer'; h.title='click to sort by '+c;
+  h.onclick=()=>{
+    if(sortBy===c){ sortDir=-sortDir; } else { sortBy=c; sortDir=1; }
+    document.querySelectorAll('th').forEach(t=>t.textContent=t.textContent.replace(/ [\u25b4\u25be]/g,''));
+    h.textContent=h.textContent.replace(/ [\u25b4\u25be]/g,'')+(sortDir>0?' \u25be':' \u25b4');
+    loadOverview();
+  };
+});
+
 async function loadOverview(){
   let o; try{ o=await jget('/api/overview') }catch(e){ return }
   overview=o;
@@ -1779,35 +1813,6 @@ async function loadOverview(){
   return '<span class="off">&mdash;</span>';
 };
 let bagsData={};
-// THE SORT (operator 2026-12-01): click a header to sort, click
-// again to reverse. The column list mirrors the census row order.
-const SORT_COLS=['toon','account','lvl','class','map','zone','online','guild','group'];
-let sortBy=null, sortDir=1;
-function sortRows(rows){
-  if(!sortBy) return rows;
-  const idx=SORT_COLS.indexOf(sortBy);
-  if(idx<0) return rows;
-  return rows.slice().sort((a,b)=>{
-    let x=a[idx], y=b[idx];
-    if(sortBy==='lvl'||sortBy==='map'||sortBy==='online'||sortBy==='group'){
-      x=parseInt(x)||0; y=parseInt(y)||0;
-      return (x-y)*sortDir;
-    }
-    x=String(x||'').toLowerCase(); y=String(y||'').toLowerCase();
-    return (x<y?-1:x>y?1:0)*sortDir;
-  });
-}
-SORT_COLS.forEach((c,i)=>{
-  const h=$('h-'+c);
-  if(!h) return;
-  h.style.cursor='pointer'; h.title='click to sort by '+c;
-  h.onclick=()=>{
-    if(sortBy===c){ sortDir=-sortDir; } else { sortBy=c; sortDir=1; }
-    document.querySelectorAll('th').forEach(t=>t.textContent=t.textContent.replace(/ [\u25b4\u25be]/g,''));
-    h.textContent=h.textContent.replace(/ [\u25b4\u25be]/g,'')+(sortDir>0?' \u25be':' \u25b4');
-    loadOverview();
-  };
-});
 function lvlPctCell(name){
   // the level tracker (operator 2026-11-30): progress toward the next
   // level, from the once-a-minute DB poll

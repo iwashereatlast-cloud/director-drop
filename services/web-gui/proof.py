@@ -417,6 +417,15 @@ def main():
         else:
             check("the SERVED page script parses (node unavailable - SKIP)",
                   True, "node not installed; run the harness where it is")
+        sjs = page.split("<script>")[1].split("</script>")[0]
+        i_decl = sjs.find("let sortBy=null")
+        i_fn = sjs.find("async function loadOverview")
+        check("the sort key is declared ONCE at top level (a re-declaration "
+              "inside loadOverview reset it on every refresh - live bug: "
+              "the arrow moved, the rows never sorted)",
+              i_decl != -1 and i_fn != -1 and i_decl < i_fn
+              and "let sortBy" not in sjs[i_fn:],
+              "decl@%d fn@%d" % (i_decl, i_fn))
 
         # --- 2. overview: census + leo row + leo group + session ---------
         st, o, _ = http("GET", base + "/api/overview")
