@@ -78,6 +78,26 @@ def http(method, url, body=None, headers=None):
         return e.code, json.loads(e.read().decode()), dict(e.headers)
 
 
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+def preflight_orphans():
+    """A killed previous run can leave fixture services alive (the outer
+    kill hits the harness, not always its children). Free ports below mean
+    they cannot collide with this run, but reap them anyway so they hold
+    no FIFOs/CPU. Bracket patterns never match this pkill's own cmdline."""
+    for pat in ("[w]eb_gui.py serve", "[c]hat_tunnel.py",
+                "[d]bsearch.py serve"):
+        subprocess.run(["pkill", "-f", pat],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(0.2)
+
+
 def wait_port(port, tries=80, host="127.0.0.1"):
     for _ in range(tries):
         try:
@@ -293,9 +313,12 @@ def display_line(inner):
 
 
 def main():
+    _t0 = time.time()
     tmp = tempfile.mkdtemp(prefix="webgui-proof-")
     procs = []
     try:
+        preflight_orphans()   # BEFORE any spawn: the sweep must never
+                              # kill this run's own fixture services
         # --- fixture-mode db-search -------------------------------------
         build_fixture(tmp)
         db_sock = os.path.join(tmp, "db-search.sock")
@@ -313,7 +336,7 @@ def main():
         open(log, "w").close()
         os.mkfifo(fifo)
         fifo_rd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
-        tunnel_port = 18765
+        tunnel_port = free_port()
         procs.append(subprocess.Popen(
             [sys.executable, os.path.join(CHATTUNNEL, "chat_tunnel.py")],
             # WINDOW/QUEUE_TIMEOUT small = TEST TIMING ONLY (the
@@ -332,7 +355,7 @@ def main():
         check("chat-tunnel fixture mode came up", wait_port(tunnel_port))
 
         # --- the real web-gui -------------------------------------------
-        port = 18766
+        port = free_port()
         base = "http://127.0.0.1:%d" % port
         leases_path = os.path.join(tmp, "director-leases.json")
         procs.append(start_gui(port, "127.0.0.1", {
@@ -417,6 +440,22 @@ def main():
         else:
             check("the SERVED page script parses (node unavailable - SKIP)",
                   True, "node not installed; run the harness where it is")
+        sjs = page.split("<script>")[1].split("</script>")[0]
+        i_decl = sjs.find("let sortBy=null")
+        i_fn = sjs.find("async function loadOverview")
+        check("the sort key is declared ONCE at top level (a re-declaration "
+              "inside loadOverview reset it on every refresh - live bug: "
+              "the arrow moved, the rows never sorted)",
+              i_decl != -1 and i_fn != -1 and i_decl < i_fn
+              and "let sortBy" not in sjs[i_fn:],
+              "decl@%d fn@%d" % (i_decl, i_fn))
+        i_bags = sjs.find("let bagsData={}")
+        check("the bag store is declared ONCE at top level (a re-declaration "
+              "inside loadOverview wiped it every refresh - live bug: the "
+              "bags column always showed '?')",
+              i_bags != -1 and i_fn != -1 and i_bags < i_fn
+              and "let bagsData" not in sjs[i_fn:],
+              "decl@%d fn@%d" % (i_bags, i_fn))
 
         # --- 2. overview: census + leo row + leo group + session ---------
         st, o, _ = http("GET", base + "/api/overview")
@@ -586,12 +625,12 @@ def main():
                          daemon=True).start()
         st, sgr, _ = http("POST", base + "/api/mission",
                           {"bot": "Ayla", "op": "state", "dest": "grind"})
-        check("state grind sends the botcmd preset verbatim (RE-MARKED "
-              "2026-11-30: grind REMOVES the rpg engine, operator: "
-              "'grind = nc -new rpg,+grind,-follow')",
+        check("state grind sends the mod's own grind function (operator "
+              "2026-12-02: '/w <bot> grind', not the nc strategy line)",
               sgr.get("ok") is True and len(sgr.get("results", [])) == 1
-              and "-new rpg,+grind,-follow" in
-              sgr.get("results", [{}])[0].get("detail", ""),
+              and sgr.get("results", [{}])[0].get("cmd") == "grind"
+              and "grind" in sgr.get("results", [{}])[0].get("detail", "")
+              and "nc " not in sgr.get("results", [{}])[0].get("detail", ""),
               json.dumps(sgr)[:200])
         http("POST", base + "/api/abort")   # clear the fast op's pending
         st, sga, _ = http("POST", base + "/api/mission",
@@ -629,7 +668,8 @@ def main():
         st, on2, _ = http("POST", base + "/api/mission",
                           {"bot": "Ayla", "op": "offline"})
         check("take-offline sends the master command for an online bot",
-              on2.get("ok") is True and on2.get("result", {}).get("status") == "sent",
+              on2.get("ok") is True
+              and "bot remove Ayla" in json.dumps(on2.get("result", {})),
               json.dumps(on2)[:200])
 
         st, mt, _ = http("POST", base + "/api/mission",
@@ -678,6 +718,8 @@ def main():
               json.dumps(lv2)[:200])
 
         # --- 6b1b. disband party (group remove per raid member) -----------
+        http("POST", base + "/api/abort")   # clear lingering pendings:
+        # disband fast-fails busy members (the 2026-12-02 no-queue rule)
         st, db_, _ = http("POST", base + "/api/mission",
                           {"bot": "Leo", "op": "disband"})
         left = [r for r in db_.get("results", []) if r.get("status") == "sent"]
@@ -1062,6 +1104,43 @@ def main():
               sum(1 for e in au1.get("entries", [])
                   if "ALL" in (e.get("detail") or "")) >= 2,
               json.dumps(au1.get("entries", [])[-2:])[:200])
+        # fleet all-OFFLINE (live 2026-12-02: 'all offline only works on 3
+        # bots then just crashes'): the response must be a well-formed 200
+        # with one result per expanded toon - a crash mid-loop would kill
+        # the handler and reset the connection
+        try:
+            st, foff, _ = http("POST", base + "/api/mission",
+                               {"bot": "ALL", "op": "offline"})
+            foff_ok = st == 200 and foff.get("ok") is True
+            foff_detail = json.dumps(foff)[:200]
+        except Exception as e:
+            st, foff, foff_ok, foff_detail = 0, {}, False, "CRASH: %r" % e
+        n_results = len(foff.get("results", []))
+        check("fleet all-offline answers 200 ok with a result per toon "
+              "(no mid-loop crash)",
+              foff_ok and n_results >= 4
+              and all(r.get("status") for r in foff.get("results", [])),
+              "status=%s results=%d %s" % (st, n_results, foff_detail))
+        http("POST", base + "/api/abort")
+
+        # a fleet whisper broadcast must NOT queue-wait behind held slots
+        # (live 2026-12-02: 40 bots x 10s QUEUE_TIMEOUT serialized into a
+        # ~5-minute hang; at 7 whispers/s the writes are ~6s total, so
+        # busy bots fast-fail and the broadcast lands in seconds)
+        http("POST", base + "/api/mission",
+             {"op": "raw", "raw": "who", "bot": "Ayla"})
+        http("POST", base + "/api/mission",
+             {"op": "raw", "raw": "who", "bot": "Gau"})
+        t0 = time.time()
+        st, fsd, _ = http("POST", base + "/api/mission",
+                          {"bot": "ALL", "op": "standdown"})
+        took = time.time() - t0
+        http("POST", base + "/api/abort")
+        check("fleet standdown with held slots answers in seconds, not "
+              "queue-minutes (busy bots skip)",
+              st == 200 and fsd.get("ok") is True and took < 4,
+              "took %.1fs (fixture queue timeout 6s): %s"
+              % (took, json.dumps(fsd)[:200]))
 
         # --- 6c3. vendor_all: the bulk bag-alarm answer ------------------
         st, va0, _ = http("POST", base + "/api/mission",
@@ -1210,6 +1289,34 @@ def main():
               and (names.get("Gau", {}).get("status") == "answered"
                    and "gnolls" in (names.get("Gau", {}).get("detail") or "")),
               json.dumps(rs2)[:240])
+
+        # the status op never waits on a held slot (queue+drainer): hold
+        # Ayla's slot, then the ask QUEUES at the edge - the caller pays
+        # only the bounded reply-watch, not a queue timeout
+        http("POST", base + "/api/mission",
+             {"op": "raw", "raw": "who", "bot": "Ayla"})
+        t0 = time.time()
+        st, rs3, _ = http("POST", base + "/api/mission",
+                          {"bot": "Ayla", "op": "status"})
+        took = time.time() - t0
+        http("POST", base + "/api/abort")
+        check("the status ask queues behind a held slot (no queue-wait "
+              "hang; only the bounded reply-watch)",
+              rs3.get("ok") is False and took < 12,
+              "took %.1fs: %s" % (took, json.dumps(rs3)[:160]))
+
+        # take-offline sends the GM remove even when the stale DB flag
+        # says offline (live 2026-12-02: 'take offline sends 0 orders on
+        # some bots' - validate's census gate refused 'already offline';
+        # the button press is the gate now). Cecil is flag-offline here.
+        st, tof, _ = http("POST", base + "/api/mission",
+                          {"bot": "Cecil", "op": "offline"})
+        check("take-offline sends the master command even when the DB flag "
+              "lags offline",
+              tof.get("ok") is True
+              and "bot remove Cecil" in json.dumps(tof.get("result", {})),
+              json.dumps(tof)[:200])
+
 
         # --- 6d3. the farmzone gate + the locationless vendor -----------
         stop3 = {"v": False}
@@ -1361,7 +1468,7 @@ def main():
         # never lands in the middle of the mission pins above. Cecil is
         # pre-seeded OFFLINE with a desired state - the keeper must never
         # ping him.
-        kport = 18768
+        kport = free_port()
         kbase = "http://127.0.0.1:%d" % kport
         kstates = os.path.join(tmp, "keeper-states.json")
         with open(kstates, "w") as f:
@@ -1422,8 +1529,7 @@ def main():
                     (ev.get("result") or {}).get("events", [])
                     if x.get("direction") == "sent"]
             if any(t == "Ayla" and c == "nc ?" for t, c in sent) \
-                    and any(t == "Ayla" and c
-                            and "-new rpg,+grind,-follow" in c for t, c in sent):
+                    and any(t == "Ayla" and c == "grind" for t, c in sent):
                 reassert_seen = True
             if drift_seen and reassert_seen:
                 break
@@ -1445,7 +1551,7 @@ def main():
               json.dumps(ks)[:200])
 
         # --- 8. graceful degradation: both siblings down -------------------
-        dead_port = 18767
+        dead_port = free_port()
         dead_base = "http://127.0.0.1:%d" % dead_port
         procs.append(start_gui(dead_port, "127.0.0.1", {
             "WEBGUI_TUNNEL": "http://127.0.0.1:18999",
@@ -1592,9 +1698,9 @@ def main():
 
     print()
     if FAIL == 0:
-        print("web-gui proof harness: %d pass / 0 fail" % PASS)
+        print("web-gui proof harness: %d pass / 0 fail in %.1fs" % (PASS, time.time() - _t0))
         return 0
-    print("web-gui proof harness: %d pass / %d FAIL" % (PASS, FAIL))
+    print("web-gui proof harness: %d pass / %d FAIL in %.1fs" % (PASS, FAIL, time.time() - _t0))
     return 1
 
 

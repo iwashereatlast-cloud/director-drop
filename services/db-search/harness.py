@@ -50,6 +50,7 @@ def rows_by_key(resp, key=0):
     return {r[key]: r for r in resp["rows"]}
 
 def main():
+    _t0 = time.time()
     tmp = tempfile.mkdtemp(prefix="dbsearch-fixture-")
     try:
         build_fixture(tmp)
@@ -461,7 +462,7 @@ def main():
         check("e2e: client hangup before reply does not break the service",
               r.get("ok") is True, r)
 
-        print("\n%d pass, %d fail" % (PASS, FAIL))
+        print("\n%d pass, %d fail in %.1fs" % (PASS, FAIL, time.time() - _t0))
         return 0 if FAIL == 0 else 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

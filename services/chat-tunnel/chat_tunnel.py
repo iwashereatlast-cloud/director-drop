@@ -26,7 +26,7 @@ Env:  CHAT_TUNNEL_LOG /tmp/leo.log     log to tail
       CHAT_TUNNEL_WINDOW 30           reply window, seconds
       CHAT_TUNNEL_RETENTION 86400     events older than this are purged
       CHAT_TUNNEL_PURGE_EVERY 60      purge/timing sweep cadence, seconds
-      CHAT_TUNNEL_PACE 0.15          min seconds between FIFO writes (whisper
+      CHAT_TUNNEL_PACE 0.14          min seconds between FIFO writes (whisper
                                      throttle: bursts get dropped in-game)
       CHAT_TUNNEL_MAX_ROWS 100000     hard row cap (oldest purged first)
       CHAT_TUNNEL_DB <repo>/services/chat-tunnel/tunnel.db
@@ -35,6 +35,7 @@ import fcntl
 import json
 import os
 import re
+from collections import deque
 import sqlite3
 import subprocess
 import sys
@@ -62,9 +63,11 @@ WINDOW = float(os.environ.get("CHAT_TUNNEL_WINDOW", "30"))
 # PERBOT stays 1 (the speed pass tried 2 and the #160-starvation pin
 # caught it: two live pendings on one bot re-open the reply-bind steal
 # class - the whisper + its confirm serializing is the PRICE of the
-# steal-proof binding, kept)
+# steal-proof binding, kept). Whispers QUEUE at the edge and a drainer
+# pump sequences them (see _QUEUES/_drainer_loop); callers never wait
 PERBOT_PENDING = max(1, int(os.environ.get("CHAT_TUNNEL_PERBOT_PENDING", "1")))
-QUEUE_TIMEOUT = float(os.environ.get("CHAT_TUNNEL_QUEUE_TIMEOUT", "10"))
+# QUEUE_TIMEOUT is gone (2026-12-02 queue+drainer): callers never wait on a
+# slot anymore, so there is no queue wait to time out
 RETENTION = float(os.environ.get("CHAT_TUNNEL_RETENTION", str(24 * 3600)))
 PURGE_EVERY = float(os.environ.get("CHAT_TUNNEL_PURGE_EVERY", "60"))
 # minimum seconds between FIFO writes: the client/server throttle whispers,
@@ -167,17 +170,8 @@ def new_cid():
     return uuid.uuid4().hex[:12]
 
 
-_BOT_SENDS_LOCK = threading.Lock()
-_BOT_SENDS = {}
-
-
-def _bot_send_lock(bot):
-    key = bot.lower()
-    with _BOT_SENDS_LOCK:
-        lk = _BOT_SENDS.get(key)
-        if lk is None:
-            lk = _BOT_SENDS[key] = threading.Lock()
-    return lk
+# (the per-bot send lock is gone: whispers queue at the edge and the
+# drainer pump sequences them - see _QUEUES/_drainer_loop above)
 
 
 def _pending_count(bot):
@@ -190,24 +184,59 @@ def _pending_count(bot):
 
 
 def abort_all_pendings():
-    """THE OPERATOR ABORT (live 2026-12-01: 'the state buttons and chat
-    lock themselves up super quick - a button to just stop whatever
-    it's doing'). Sweeps every live pending to 'timeout', releasing the
-    per-bot queue slots: any send_command stuck waiting on the queue
-    breaks out within its 0.2s poll, and the page's next sends are
-    immediate. Does NOT unsay anything already written to the world -
+    """THE OPERATOR ABORT (live 2026-12-01: 'a button to just stop whatever
+    it's doing'). Sweeps every live pending AND every queued (not yet
+    written) command to 'timeout' and drops the outbound queues, so the
+    drainer's slots are all free and the page's next sends pump
+    immediately. Does NOT unsay anything already written to the world -
     it only frees the machinery."""
+    with _QUEUES_LOCK:
+        for q in _QUEUES.values():
+            q.clear()
     with db() as conn:
         cur = conn.execute(
             "UPDATE events SET status='timeout' WHERE "
-            "direction='sent' AND status='pending'")
+            "direction='sent' AND status IN ('pending','queued')")
         n = cur.rowcount
         conn.commit()
     STATS["aborts"] = STATS.get("aborts", 0) + 1
+    with _DRAIN_CV:
+        _DRAIN_CV.notify_all()
     return True, {"released": n, "aborts": STATS["aborts"]}
 
 
+def _cmd_class(cmd):
+    """Command class for latest-wins coalescing: control commands
+    (strategy/state changes, group/master ops) must REPLACE a queued
+    predecessor of the same class, not execute stale behind it. Everything
+    else (reads, sells, probes) is FIFO - order matters."""
+    toks = cmd.strip().split(None, 1)
+    t = toks[0].lower() if toks else ""
+    return t if t in ("nc", "co", "cs", "leave", "bot", "group") else None
+
+
+_QUEUES = {}          # bot-lower -> deque of queued whisper items
+_QUEUES_LOCK = threading.Lock()
+_DRAIN_CV = threading.Condition()
+
+
+def _set_status(cid, status):
+    with closing(db()) as conn, conn:
+        conn.execute("UPDATE events SET status=? WHERE correlation_id=?"
+                     " AND direction='sent'", (status, cid))
+
+
 def send_command(bot, cmd, nowait=False):
+    """NON-BLOCKING send (2026-12-02 queue+drainer redesign): validate,
+    append to the bot's outbound queue, log a 'queued' event, return
+    immediately - no caller ever waits on a pending slot again. The
+    per-bot drainer pump (_drainer_loop) writes the head command only when
+    the bot's slot is free (reply bound or WINDOW sweep), which keeps
+    ONE-LIVE-PENDING-PER-BOT intact by construction. `nowait` is accepted
+    for old callers and ignored - queueing IS the fast path now.
+    GM/master-shaped lines ('.tele', '.playerbots ...') bypass the queue
+    entirely: they carry no whisper-reply binding and a mission's GM legs
+    must never wait behind a whisper's window."""
     bot = str(bot or "").strip()
     cmd = str(cmd or "").strip()
     if not re.fullmatch(r"[A-Za-z]+", bot):
@@ -220,52 +249,87 @@ def send_command(bot, cmd, nowait=False):
         return False, ("bot %r is not in the allowlist (guild/bot-account "
                        "roster) - refusing" % bot)
     line = order_line(bot, cmd)
-    # ONE-IN-FLIGHT-PER-BOT applies to WHISPERS (the #160 steal class
-    # was whisper-bind stealing). GM/master-shaped lines ('.tele ...',
-    # '.playerbots ...') are NOT whispers: they carry no bot-reply
-    # binding (inspects bind [System] replies separately), and a
-    # mission's own GM legs (stand-down whisper -> .tele -> inspect)
-    # must never queue behind the whisper's TTM window (live wiring
-    # evidence: the .tele behind an unanswered nc timed out 25s).
-    gm_shape = line.startswith(".")
-    if gm_shape:
+    if line.startswith("."):
         ok, err = _fifo_write_paced(line)
         if not ok:
             return False, err
         cid = _record_sent(bot, line, cmd)
         return True, {"correlation_id": cid, "line": line,
                       "bot": bot, "cmd": cmd}
-    # hold the bot's send lock for the whole check -> write -> record
-    # span, so a same-bot send can never slip between the slot check
-    # and the record. Different bots stay fully parallel (only the
-    # paced FIFO write is shared).
-    with _bot_send_lock(bot):
-        t0 = now()
-        while True:
-            if _pending_count(bot) < PERBOT_PENDING:
-                break
-            if nowait:
-                # INSTANT busy refusal: the UI answers in milliseconds
-                # ('bot busy - a command is still in flight; ABORT
-                # clears it') instead of freezing the page 25s
-                STATS["busy_refusals"] = STATS.get("busy_refusals", 0) + 1
-                return False, ("busy: %r still has a live pending command - "
-                               "the ABORT button clears it, or wait for "
-                               "the bot's reply" % bot)
-            waited = now() - t0
-            if waited >= QUEUE_TIMEOUT:
-                STATS["queue_timeouts"] += 1
-                STATS["sends_refused"] += 1
-                return False, ("queued_timeout: %r still has a live pending "
-                               "command after %.0fs - refusing rather than "
-                               "silently dropping" % (bot, waited))
-            STATS["queue_waits"] += 1
-            time.sleep(0.2)
-        ok, err = _fifo_write_paced(line)
-        if not ok:
-            return False, err
-        cid = _record_sent(bot, line, cmd)
-    return True, {"correlation_id": cid, "line": line, "bot": bot, "cmd": cmd}
+    cls = _cmd_class(cmd)
+    cid = new_cid()
+    _record_sent(bot, line, cmd, cid=cid, status="queued")
+    with _QUEUES_LOCK:
+        q = _QUEUES.setdefault(bot.lower(), deque())
+        if cls:
+            stale = [it for it in q if it["class"] == cls]
+            for it in stale:
+                q.remove(it)
+                _set_status(it["cid"], "superseded")
+                STATS["queue_coalesced"] = STATS.get("queue_coalesced", 0) + 1
+        q.append({"cid": cid, "bot": bot, "cmd": cmd, "line": line,
+                  "class": cls})
+    STATS["queue_depth"] = max(STATS.get("queue_depth", 0),
+                               sum(len(q) for q in _QUEUES.values()))
+    with _DRAIN_CV:
+        _DRAIN_CV.notify_all()
+    return True, {"correlation_id": cid, "line": line, "bot": bot,
+                  "cmd": cmd, "status": "queued"}
+
+
+def _drainer_loop():
+    """The pump: each tick, for every bot with a non-empty queue and a FREE
+    pending slot, write the head command (paced) and mark it pending. The
+    slot frees when its reply binds or the WINDOW sweep times it out, so
+    command N+1 fires only after command N's reply or sweep - sequencing
+    with PERBOT_PENDING=1 intact by construction. If the head's pending was
+    SWEPT (the bot is unresponsive), flush the whole backlog in one move
+    instead of paying WINDOW per queued item."""
+    flushed = {}    # bot-lower -> cid whose timeout sweep was already flushed
+    while True:
+        try:
+            with _QUEUES_LOCK:
+                bots = [b for b, q in _QUEUES.items() if q]
+            for b in bots:
+                if _pending_count(b) >= PERBOT_PENDING:
+                    continue
+                with closing(db()) as conn:
+                    last = conn.execute(
+                        "SELECT correlation_id, status FROM events"
+                        " WHERE direction='sent'"
+                        " AND target=? COLLATE NOCASE"
+                        " ORDER BY id DESC LIMIT 1", (b,)).fetchone()
+                if last and last["status"] == "timeout" \
+                        and flushed.get(b) != last["correlation_id"]:
+                    flushed[b] = last["correlation_id"]
+                    with _QUEUES_LOCK:
+                        q = _QUEUES.get(b)
+                        items = list(q) if q else []
+                        if q:
+                            q.clear()
+                    for it in items:
+                        _set_status(it["cid"], "timeout")
+                    STATS["queue_flushes"] = STATS.get("queue_flushes", 0) + 1
+                    STATS["queue_flushed"] = STATS.get("queue_flushed", 0) \
+                        + len(items)
+                    continue
+                with _QUEUES_LOCK:
+                    q = _QUEUES.get(b)
+                    if not q:
+                        continue
+                    item = q.popleft()
+                ok, err = _fifo_write_paced(item["line"])
+                if not ok:
+                    _set_status(item["cid"], "failed")
+                    STATS["sends_failed"] += 1
+                    continue
+                _set_status(item["cid"], "pending")
+                with NEW_EVENT:
+                    NEW_EVENT.notify_all()
+        except Exception:
+            pass
+        with _DRAIN_CV:
+            _DRAIN_CV.wait(0.05)
 
 
 def _fifo_write_paced(line):
@@ -291,14 +355,14 @@ def _fifo_write_paced(line):
     return True, None
 
 
-def _record_sent(bot, line, command):
-    cid = new_cid()
+def _record_sent(bot, line, command, cid=None, status="pending"):
+    cid = cid or new_cid()
     with closing(db()) as conn, conn:
         conn.execute(
             "INSERT INTO events (ts, direction, sender, target, command,"
             " correlation_id, raw_line, channel, status)"
             " VALUES (?,?,?,?,?,?,?,?,?)",
-            (now(), "sent", MASTER, bot, command, cid, line, None, "pending"))
+            (now(), "sent", MASTER, bot, command, cid, line, None, status))
     _maybe_purge()
     STATS["sends_ok"] += 1
     with NEW_EVENT:
@@ -911,6 +975,7 @@ def main():
                  % (DB, lock_path))
     init_db()
     threading.Thread(target=tail_loop, daemon=True).start()
+    threading.Thread(target=_drainer_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     print("chat-tunnel: 127.0.0.1:%d tailing %s -> %s (window=%ss"
           " retention=%ss)" % (PORT, LOG, DB, WINDOW, RETENTION))

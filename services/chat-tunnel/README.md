@@ -3,7 +3,17 @@
 **Scope contract (operator, 2026-11-10): this tool's job is JUST
 communication.** Five functions, nothing else:
 
-1. **Talk to the bots** — `send_command` (paced, correlation IDs)
+1. **Talk to the bots** — `send_command` (paced, correlation IDs).
+   Sends are NON-BLOCKING (2026-12-02 queue+drainer): a whisper validates,
+   lands in the bot's outbound queue as a `queued` event, and returns
+   immediately — no caller ever waits on a pending slot. A per-bot drainer
+   pump writes the head command only when the bot's slot is free (reply
+   bound or WINDOW sweep), keeping exactly ONE live pending per bot, so
+   reply binding (same bot + window + oldest pending) is never ambiguous.
+   Control commands (nc/co/leave/group/bot) coalesce latest-wins within the
+   queue; a swept head flushes the whole backlog in one move; `abort`
+   clears pendings AND queues. GM/master lines (`.tele`, `.playerbots …`)
+   bypass the queue and write immediately.
 2. **Tell the LLM how to talk** — `describe` returns the command grammar
    (send shapes, channels, constraints, matching rule); the daemon bakes it
    into the LLM's system prompt at startup, so the grammar lives HERE, next

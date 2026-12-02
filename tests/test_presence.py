@@ -10,6 +10,9 @@ Run: python3 tests/test_presence.py
 import os
 import subprocess
 import sys
+import time
+
+_T0 = time.time()
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import director  # noqa: E402  (module import runs no DB calls)
@@ -166,7 +169,7 @@ st = {"last_patrol": 0}
 director._patrol(st)
 check("patrol: an offline unit gets bot add (not the grind arm yet)",
       (("Golbez", "bot add") in sent
-       and ("Golbez", "nc +new rpg,+grind,-follow") not in sent), True)
+       and ("Golbez", "grind") not in sent), True)
 check("patrol: a leased unit is left to its mission",
       not any(b == "Marle" for b, c in sent), True)
 check("patrol: hand-play toons are never touched",
@@ -178,7 +181,7 @@ check("patrol: the add is remembered for the arm phase",
 st["last_patrol"] = 0                # force the next round
 director._patrol(st)
 check("patrol: once census confirms online, the grind arm goes out",
-      ("Golbez", "nc +new rpg,+grind,-follow") in sent, True)
+      ("Golbez", "grind") in sent, True)
 check("patrol: the pending arm is cleared after sending",
       st["pending_arms"] == set(), True)
 sent2 = list(sent)
@@ -188,5 +191,5 @@ check("patrol: a steady online fleet gets nothing",
       sent == sent2, True)
 director.census, director.execute, director._lease_kind = real_census, real_execute, real_lease
 
-print("presence heartbeat tests: %s" % ("ALL PASS" if not FAILS else "FAILURES: " + ", ".join(FAILS)))
+print("presence heartbeat tests: %s in %.1fs" % (("ALL PASS" if not FAILS else "FAILURES: " + ", ".join(FAILS)), time.time() - _T0))
 sys.exit(1 if FAILS else 0)

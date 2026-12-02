@@ -171,7 +171,7 @@ SKILLS = {129: "firstaid", 164: "bs", 165: "lw", 171: "alchemy", 182: "herb",
 WHITELIST = ("nc", "co", "cs", "gb", "sendmail", "summon", "talents",
             "equip", "maintenance",
              "mail", "lfg", "roll", "stats",
-             "rpg", "follow", "stay", "attack", "release",
+             "rpg", "follow", "stay", "attack", "release", "grind",
              "position", "go", "buff",
              "quests", "share", "leave",
              "trainer", "craft",
@@ -1053,6 +1053,14 @@ def _teleport_leg(bot, tx, ty, tmap, name, master, timeout=30):
     never trusts the order alone."""
     t0 = time.time()
     say(master, "%s is travelling to %s." % (bot, name))
+    # A teleported bot with +follow runs straight back to its master
+    # (live 2026-12-02: 'bots running back to leo when teleported'). The
+    # 2026-12-01 no-touch rule stands for everything else - disarm ONLY
+    # follow around the teleport.
+    try:
+        send_order(bot, "nc -follow")
+    except Exception:
+        pass
     send_order(bot, "travel %s" % name)
     while time.time() - t0 < timeout:
         time.sleep(3)
@@ -1188,27 +1196,31 @@ def _bot_ask(bot, question, want, wait=None):
     return None
 
 
-def ask_bot(bot, question, wait=5):
+def ask_bot(bot, question, wait=5, nowait=False):
     """Public readback seam (the web-gui 'status' op): send a query whisper
     and return the bot's reply text, or None if it never answers. See
     _watch_reply for why the answer is content-matched. Mission-internal:
     bypasses validate() by design - it is a READ, never a command (the
     'rpg status is read-only' doctrine forbids SENDING it as an order;
-    reading via it is exactly its purpose per the owner note)."""
+    reading via it is exactly its purpose per the owner note).
+    nowait=True (the GUI passes it): a bot with a live pending answers
+    instantly as no-answer instead of queueing the ask behind it."""
     if not re.fullmatch(r"[A-Za-z]+", str(bot or "")):
         return None
     try:
-        send_order(bot, question)
+        send_order(bot, question, nowait=nowait)
     except Exception:
         return None
     return _watch_reply(bot, wait)
 
 
-def ask_all_bots(names, question, wait=8):
+def ask_all_bots(names, question, wait=8, nowait=False):
     """The fleet readback (the web-gui status sweep): send the question to
-    every name (paced - same-bot commands need seconds between them, and
-    even different bots share the FIFO), then collect each bot's reply
-    from the event stream. Returns {name: reply or None}."""
+    every name (paced - the FIFO serializes writes at PACE and the per-bot
+    queue serializes same-bot sends, so the inter-send gap is small), then
+    collect each bot's reply from the event stream. Returns
+    {name: reply or None}. nowait=True (the GUI passes it): busy bots are
+    skipped instantly instead of queue-waiting behind a held slot."""
     try:
         evs = tunnel("get_recent_events", limit=1)["events"]
         newest = int(evs[0]["id"]) if evs else 0
@@ -1217,12 +1229,13 @@ def ask_all_bots(names, question, wait=8):
     todo = set(names)
     for n in sorted(todo):
         try:
-            send_order(n, question)
+            send_order(n, question, nowait=nowait)
         except Exception as e:
             print("director: ask_all_bots send failed for %s: %s"
                   % (n, e), flush=True)
             todo.discard(n)
-        time.sleep(1.2)
+        time.sleep(0.3)   # the FIFO paces at ~7/s; the per-bot queue
+                          # handles same-bot serialization
     answers = {n: None for n in names}
     for _ in range(wait):
         time.sleep(2)
@@ -2169,9 +2182,12 @@ def validate(order, bots):
     return None
 
 
-def send_order(bot, cmd):
+def send_order(bot, cmd, nowait=False):
     """The ONE send path: chat-tunnel send_command (paced, correlated, allowed
     roster only). Returns the tunnel's result; raises on refusal.
+    nowait is deprecated (2026-12-02 queue+drainer: sends never block
+    on a slot; whispers queue at the tunnel edge and the drainer
+    sequences them) - kept for old callers, ignored.
     Boat/carriage orders ride the raw-dot passthrough as a GM '.tele name';
     the audit trail records them as what they ARE (a boat/zeppelin leg or a
     carriage), never as a generic send."""
@@ -2190,7 +2206,7 @@ def send_order(bot, cmd):
         cmd = cmd.replace("|", ";")   # WoW escape char - same garble as say()
     res = tunnel("send_command", bot=bot,
                 cmd=(cmd if order_line(bot, cmd).startswith("/w")
-                     else order_line(bot, cmd)))
+                     else order_line(bot, cmd)), nowait=nowait)
     _audit(mark, res["line"])
     return res
 
@@ -2279,7 +2295,7 @@ def execute(orders, bots, pace, dry, master=None):
 
 
 
-def submit_orders(orders, master=None, trusted=()):
+def submit_orders(orders, master=None, trusted=(), nowait=False):
     """Programmatic order seam (the web-gui mission forms - roadmap
     web-gui/2 contract, 2026-11-13): the SAME rails as execute() -
     expand_orders, validate(), the lease registry, mission threads,
@@ -2294,7 +2310,15 @@ def submit_orders(orders, master=None, trusted=()):
     reconciler: an answered position probe is proof of life). They join
     the online gate - the A5-stale DB flag alone must never hide a bot
     that just answered a probe (live 2026-11-16). Every other rail
-    (whitelist, lease, membership...) applies unchanged."""
+    (whitelist, lease, membership...) applies unchanged.
+
+    nowait: forwarded to send_order - the CALLER's manual button presses
+    fast-fail on a busy bot instead of queueing behind its live pending
+    (live 2026-12-02: 'the other commands tend to hang' - inspect probes
+    skip the queue entirely, whispers did not). Mission threads started
+    here keep their own blocking sends; only this entry seam's direct
+    sends are affected."""
+
     bots = census(online_only=True)
     if trusted:
         allof = census(online_only=False)
@@ -2319,7 +2343,7 @@ def submit_orders(orders, master=None, trusted=()):
             # every rewrite (live: disbands went out as GM removes)
             r["cmd"] = str(o.get("cmd", ""))
             try:
-                res = send_order(str(o["bot"]), str(o["cmd"]))
+                res = send_order(str(o["bot"]), str(o["cmd"]), nowait=nowait)
                 r["status"], r["detail"] = "sent", res["line"]
             except Exception as e:
                 r["status"], r["detail"] = "failed", str(e)
@@ -2698,7 +2722,9 @@ def _patrol(state):
             adds.append({"bot": name, "cmd": "bot add"})
             pending.add(name)
         elif info.get("online") and name in pending:
-            arms.append({"bot": name, "cmd": "nc -new rpg,+grind,-follow"})
+            # operator 2026-12-02: the grind arm is the mod's own
+            # '/w <bot> grind' function, not the nc strategy line
+            arms.append({"bot": name, "cmd": "grind"})
             pending.discard(name)
     for o in adds:
         print("presence: patrol - %s is offline; bringing it online" % o["bot"])
