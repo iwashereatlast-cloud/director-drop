@@ -1126,6 +1126,12 @@ def main():
               foff_ok and n_results >= 4
               and all(r.get("status") for r in foff.get("results", [])),
               "status=%s results=%d %s" % (st, n_results, foff_detail))
+        check("fleet all-offline reaches flag-OFFLINE toons too (Locke's "
+              "stale DB flag says 0 - must not skip him; live 2026-12-02: "
+              "'all offline only works on 3 bots')",
+              any(r.get("bot") == "Locke" and r.get("status") == "sent"
+                  for r in foff.get("results", [])),
+              json.dumps([r.get("bot") for r in foff.get("results", [])]))
         http("POST", base + "/api/abort")
 
         # a fleet whisper broadcast must NOT queue-wait behind held slots
@@ -1549,6 +1555,11 @@ def main():
         check("the keeper never pings an offline bot (Cecil has a desired "
               "state but flag 0)", not cecil_asks,
               json.dumps(cecil_asks)[:160])
+        st, kov2, _ = http("GET", kbase + "/api/overview")
+        check("an offline bot's desired state is DROPPED (offline = reset "
+              "to default - the keeper stops directing it)",
+              "cecil" not in (kov2.get("states") or {}),
+              json.dumps(kov2.get("states"))[:160])
         st, kov, _ = http("GET", kbase + "/api/overview")
         ks = kov.get("state_keeper") or {}
         check("overview exposes the keeper stats (rounds/drifted)",

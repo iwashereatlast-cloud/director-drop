@@ -333,7 +333,15 @@ def _state_keeper():
             checked = unverified = busy = drifted = reasserted = 0
             for key, rec in sorted(snap.items()):
                 if key not in online:
-                    continue          # offline: skip, never ping
+                    # OFFLINE = RESET TO DEFAULT (operator 2026-12-02): a
+                    # bot that went offline drops its desired state - the
+                    # keeper must never keep whisper-directing a dead bot
+                    if key in STATES:
+                        _state_clear(key)
+                        _audit("keeper", "%s went offline - desired state "
+                               "dropped (offline = reset to default)"
+                               % key)
+                    continue          # never ping an offline bot
                 name = names.get(key, key.capitalize())
                 r = tunnel_call("send_command",
                                 {"bot": name, "cmd": "nc ?", "nowait": True})
@@ -1423,8 +1431,33 @@ def _op_offline(bot, d):
                 "note": "sent directly - the DB flag lags; the button "
                         "press is the gate",
                 "result": r.get("result") or r}
-    return _submit_tail(bot, "offline", None,
-                        [{"bot": bot, "cmd": "bot remove"}], d)
+    # ALL offline: the button press is the gate for the WHOLE fleet - send
+    # the GM remove directly per census toon (validate's 'already offline'
+    # census gate would skip every bot whose stale flag says offline -
+    # live 2026-12-02: 'all offline only works on 3 bots'). GM lines bypass
+    # the whisper queue, so a fleet remove lands in ~N x PACE.
+    cen = db_call("get_online_census", {"account_like": CENSUS})
+    names = [r[0] for r in (cen.get("rows") or [])]
+    handplay = {h.lower() for h in getattr(d, "HANDPLAY", ())}
+    results = []
+    for n in names:
+        if n.lower() == LEO.lower() or n.lower() in handplay:
+            continue
+        line = ".playerbots bot remove %s" % n
+        r = tunnel_call("send_command", {"bot": LEO, "cmd": line,
+                                         "nowait": True})
+        results.append({"bot": n, "cmd": "bot remove",
+                        "status": "sent" if r.get("ok") else "failed",
+                        "detail": (r.get("result") or {}).get("line")
+                        or str(r.get("error") or r)[:120]})
+        _receipt_note(n, line, "sent" if r.get("ok") else "failed")
+    _audit("mission", "ALL offline (direct GM removes, flag-lag-proof) -> %d toons"
+           % len(results))
+    ok = any(r.get("status") == "sent" for r in results)
+    return {"ok": ok, "queried_at": _now(),
+            "result": results[0] if results else
+            {"status": "failed", "detail": "no census toons"},
+            "results": results}
 
 
 _MISSION_HANDLERS = {"status": lambda b, o, de, p, d: _op_status(b, d),
