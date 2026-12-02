@@ -1220,7 +1220,7 @@ def ask_all_bots(names, question, wait=8, nowait=False):
     queue serializes same-bot sends, so the inter-send gap is small), then
     collect each bot's reply from the event stream. Returns
     {name: reply or None}. nowait=True (the GUI passes it): busy bots are
-    skipped instantly instead of queueing QUEUE_TIMEOUT each."""
+    skipped instantly instead of queue-waiting behind a held slot."""
     try:
         evs = tunnel("get_recent_events", limit=1)["events"]
         newest = int(evs[0]["id"]) if evs else 0
@@ -2185,9 +2185,9 @@ def validate(order, bots):
 def send_order(bot, cmd, nowait=False):
     """The ONE send path: chat-tunnel send_command (paced, correlated, allowed
     roster only). Returns the tunnel's result; raises on refusal.
-    nowait=True = fast-fail (instant busy refusal instead of queueing up
-    to QUEUE_TIMEOUT) - for the operator's rapid-fire/read paths only;
-    mission legs keep the default (their confirm legitimately waits).
+    nowait is deprecated (2026-12-02 queue+drainer: sends never block
+    on a slot; whispers queue at the tunnel edge and the drainer
+    sequences them) - kept for old callers, ignored.
     Boat/carriage orders ride the raw-dot passthrough as a GM '.tele name';
     the audit trail records them as what they ARE (a boat/zeppelin leg or a
     carriage), never as a generic send."""

@@ -26,7 +26,7 @@ Env:  CHAT_TUNNEL_LOG /tmp/leo.log     log to tail
       CHAT_TUNNEL_WINDOW 30           reply window, seconds
       CHAT_TUNNEL_RETENTION 86400     events older than this are purged
       CHAT_TUNNEL_PURGE_EVERY 60      purge/timing sweep cadence, seconds
-      CHAT_TUNNEL_PACE 0.15          min seconds between FIFO writes (whisper
+      CHAT_TUNNEL_PACE 0.14          min seconds between FIFO writes (whisper
                                      throttle: bursts get dropped in-game)
       CHAT_TUNNEL_MAX_ROWS 100000     hard row cap (oldest purged first)
       CHAT_TUNNEL_DB <repo>/services/chat-tunnel/tunnel.db
@@ -63,7 +63,8 @@ WINDOW = float(os.environ.get("CHAT_TUNNEL_WINDOW", "30"))
 # PERBOT stays 1 (the speed pass tried 2 and the #160-starvation pin
 # caught it: two live pendings on one bot re-open the reply-bind steal
 # class - the whisper + its confirm serializing is the PRICE of the
-# steal-proof binding, kept)
+# steal-proof binding, kept). Whispers QUEUE at the edge and a drainer
+# pump sequences them (see _QUEUES/_drainer_loop); callers never wait
 PERBOT_PENDING = max(1, int(os.environ.get("CHAT_TUNNEL_PERBOT_PENDING", "1")))
 # QUEUE_TIMEOUT is gone (2026-12-02 queue+drainer): callers never wait on a
 # slot anymore, so there is no queue wait to time out

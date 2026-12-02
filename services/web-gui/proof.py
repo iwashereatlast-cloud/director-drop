@@ -449,6 +449,13 @@ def main():
               i_decl != -1 and i_fn != -1 and i_decl < i_fn
               and "let sortBy" not in sjs[i_fn:],
               "decl@%d fn@%d" % (i_decl, i_fn))
+        i_bags = sjs.find("let bagsData={}")
+        check("the bag store is declared ONCE at top level (a re-declaration "
+              "inside loadOverview wiped it every refresh - live bug: the "
+              "bags column always showed '?')",
+              i_bags != -1 and i_fn != -1 and i_bags < i_fn
+              and "let bagsData" not in sjs[i_fn:],
+              "decl@%d fn@%d" % (i_bags, i_fn))
 
         # --- 2. overview: census + leo row + leo group + session ---------
         st, o, _ = http("GET", base + "/api/overview")

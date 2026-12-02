@@ -1745,6 +1745,10 @@ function gold(name){const w=((overview.wallets||{}).rows)||[];
 // sorted (live 2026-12-02: 'the arrow changes position, nothing else').
 const SORT_COLS=['toon','account','lvl','class','map','zone','online','guild','group'];
 let sortBy=null, sortDir=1;
+// the bag scan store (fed by loadWarnings every 30s) - TOP LEVEL like the
+// sort key: declaring it inside loadOverview re-ran 'let bagsData={}' on
+// every refresh, so the table always rendered '?' (live 2026-12-02)
+let bagsData={};
 function sortRows(rows){
   if(!sortBy) return rows;
   const idx=SORT_COLS.indexOf(sortBy);
@@ -1826,7 +1830,6 @@ async function loadOverview(){
   if(st.state) return '<span class="badge sys" title="state set via the GUI">'+esc(st.state)+'</span>';
   return '<span class="off">&mdash;</span>';
 };
-let bagsData={};
 function lvlPctCell(name){
   // the level tracker (operator 2026-11-30): progress toward the next
   // level, from the once-a-minute DB poll
