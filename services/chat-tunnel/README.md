@@ -144,7 +144,7 @@ anything starting with `.` goes out verbatim, everything else as `/w <bot> <cmd>
 ## Env knobs (all optional)
 
 `CHAT_TUNNEL_LOG` (/tmp/leo.log), `CHAT_TUNNEL_FIFO` (/tmp/leo.in),
-`CHAT_TUNNEL_PORT` (8765), `CHAT_TUNNEL_WINDOW` (30 s),
+`CHAT_TUNNEL_PORT` (8765), `CHAT_TUNNEL_WINDOW` (15 s - reply window; a swept pending frees the bot's queue),
 `CHAT_TUNNEL_RETENTION` (24 h), `CHAT_TUNNEL_PURGE_EVERY` (60 s),
 `CHAT_TUNNEL_PACE` (0.14 s min between FIFO writes — ~7 whispers/s, the
 live-proven safe rate for a client that absorbs 9/s; sends are serialized

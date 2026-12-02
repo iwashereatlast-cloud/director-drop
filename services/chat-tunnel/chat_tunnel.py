@@ -23,7 +23,7 @@ Run:  python3 services/chat-tunnel/chat_tunnel.py
 Env:  CHAT_TUNNEL_LOG /tmp/leo.log     log to tail
       CHAT_TUNNEL_FIFO /tmp/leo.in     FIFO commands are written to
       CHAT_TUNNEL_PORT 8765            local-only HTTP port
-      CHAT_TUNNEL_WINDOW 30           reply window, seconds
+      CHAT_TUNNEL_WINDOW 15           reply window, seconds
       CHAT_TUNNEL_RETENTION 86400     events older than this are purged
       CHAT_TUNNEL_PURGE_EVERY 60      purge/timing sweep cadence, seconds
       CHAT_TUNNEL_PACE 0.14          min seconds between FIFO writes (whisper
@@ -51,7 +51,7 @@ LOG = os.environ.get("CHAT_TUNNEL_LOG", "/tmp/leo.log")
 FIFO = os.environ.get("CHAT_TUNNEL_FIFO", "/tmp/leo.in")
 DB = os.environ.get("CHAT_TUNNEL_DB", os.path.join(HERE, "tunnel.db"))
 PORT = int(os.environ.get("CHAT_TUNNEL_PORT", "8765"))
-WINDOW = float(os.environ.get("CHAT_TUNNEL_WINDOW", "30"))
+WINDOW = float(os.environ.get("CHAT_TUNNEL_WINDOW", "15"))   # 2026-12-02: 30s -> 15s; a slow bot's pending (and its queue) releases sooner
 # one-in-flight-per-bot send discipline (PR #160's live traps: the tunnel
 # bound a bot's whisper reply to the OLDEST pending whisper, so mission
 # arms stole correlation bindings and the vendor leg starved while its

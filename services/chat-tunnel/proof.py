@@ -154,7 +154,7 @@ class Tunnel:
             self.proc.kill()
 
 
-def s_nowait(t):
+def s_queue_at_edge(t):
     # QUEUE SEMANTICS (2026-12-02 queue+drainer redesign): a send behind a
     # live pending NEVER blocks the caller - it returns immediately with
     # status 'queued' and the drainer pumps it when the slot frees.
@@ -638,7 +638,7 @@ SCENARIOS = [
     ("channel - /-commands pass verbatim", s_channel_lines),
     ("abort - the operator abort releases stuck pendings", s_abort),
     ("markup - WoW color/link codes stripped from display text", s_markup),
-    ("queue - a send behind a live pending returns 'queued' instantly", s_nowait),
+    ("queue - a send behind a live pending returns 'queued' instantly", s_queue_at_edge),
     ("interleaved - per-bot binding, out-of-order replies", s_interleaved),
     ("garbled - junk lines never consume a match", s_garbled),
     ("late - past-window reply never falsely binds", s_late),

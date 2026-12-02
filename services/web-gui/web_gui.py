@@ -1013,7 +1013,7 @@ def api_review():
             "new_actions": new_actions, "new_events": new_events}
 
 
-def api_raw_op(payload):
+def api_operator_console(payload):
     """The OPERATOR CONSOLE (ask 2026-11-27: 'a field to control Leo's
     whispers - bypass all your stuff if it's not working'). An explicit
     operator override: a '.'-command goes to Leo's session VERBATIM
@@ -1565,8 +1565,8 @@ def api_mission(bot, op, dest, payload=None):
                                      ", ".join(MISSION_OPS)}}
     if op == "raw":
         # the operator console: no bot required (a '.'-command is Leo's
-        # own line); api_raw_op applies its own rails
-        return api_raw_op(payload or {})
+        # own line); the operator console applies its own rails
+        return api_operator_console(payload or {})
     if bot == LEO and op in ("online", "offline", "leave",
                             "standdown", "state"):
         # LEO IS THE MASTER SESSION (live 2026-11-29: 'its showing leo as
