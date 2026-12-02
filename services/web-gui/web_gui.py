@@ -1759,7 +1759,15 @@ function sortRows(rows){
       x=parseInt(x)||0; y=parseInt(y)||0;
       return (x-y)*sortDir;
     }
-    x=String(x||'').toLowerCase(); y=String(y||'').toLowerCase();
+    // the class column DISPLAYS the class name (CLASSES[id]) - sort by the
+    // displayed name, not the raw id as a string (live 2026-12-02: sorting
+    // by class put warrior/warlock on top by stringified id, not name)
+    if(sortBy==='class'){
+      x=String(CLASSES[x]||x||'').toLowerCase();
+      y=String(CLASSES[y]||y||'').toLowerCase();
+    }else{
+      x=String(x||'').toLowerCase(); y=String(y||'').toLowerCase();
+    }
     return (x<y?-1:x>y?1:0)*sortDir;
   });
 }
@@ -1844,8 +1852,11 @@ function lvlPctCell(name){
 function bagsCell(name){
   const b=bagsData[name];
   if(!b) return '<td class="off" title="no bag data yet - the bag scan feeds this every 30s; a persistent ? means the scan is failing (see the warning line above the table)">?</td>';
-  const cls=(b.free<=0)?'timeout':(b.free<=2)?'pending':'on';
-  return '<td class="'+cls+'" title="capacity '+b.cap+' - used '+b.used+'">'+b.free+'/'+b.cap+'</td>';
+  // color by FULLNESS (operator 2026-12-02): red >= 80% full, orange
+  // >= 60%, green below - not by absolute free slots
+  const full=(b.cap>0)?(b.used/b.cap):0;
+  const cls=(full>=0.8)?'timeout':(full>=0.6)?'pending':'on';
+  return '<td class="'+cls+'" title="capacity '+b.cap+' - used '+b.used+' ('+Math.round(full*100)+'% full)">'+b.free+'/'+b.cap+'</td>';
 }
 function onlineCell(name, dbOnline){
   const t=(((overview.truth|| {}))&&overview.truth[name])||{};

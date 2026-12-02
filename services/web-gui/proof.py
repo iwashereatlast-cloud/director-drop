@@ -456,6 +456,11 @@ def main():
               i_bags != -1 and i_fn != -1 and i_bags < i_fn
               and "let bagsData" not in sjs[i_fn:],
               "decl@%d fn@%d" % (i_bags, i_fn))
+        check("the bags cell colors by fullness (red >=80%, orange >=60%, "
+              "green below)",
+              "full>=0.8" in sjs and "full>=0.6" in sjs
+              and "b.used/b.cap" in sjs,
+              "the thresholds must be ratio-based, not free-slot counts")
 
         # --- 2. overview: census + leo row + leo group + session ---------
         st, o, _ = http("GET", base + "/api/overview")
