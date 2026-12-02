@@ -1431,33 +1431,32 @@ def _op_offline(bot, d):
                 "note": "sent directly - the DB flag lags; the button "
                         "press is the gate",
                 "result": r.get("result") or r}
-    # ALL offline: the button press is the gate for the WHOLE fleet - send
-    # the GM remove directly per census toon (validate's 'already offline'
-    # census gate would skip every bot whose stale flag says offline -
-    # live 2026-12-02: 'all offline only works on 3 bots'). GM lines bypass
-    # the whisper queue, so a fleet remove lands in ~N x PACE.
-    cen = db_call("get_online_census", {"account_like": CENSUS})
-    names = [r[0] for r in (cen.get("rows") or [])]
-    handplay = {h.lower() for h in getattr(d, "HANDPLAY", ())}
-    results = []
-    for n in names:
-        if n.lower() == LEO.lower() or n.lower() in handplay:
-            continue
-        line = ".playerbots bot remove %s" % n
-        r = tunnel_call("send_command", {"bot": LEO, "cmd": line,
+    # ALL offline = a REAL master logout (operator 2026-12-02: 'if i want
+    # all the bots down, i want Leo down too, but he has to LOG OUT, not
+    # just disappear - the chat command /logout'). A master logout
+    # cascades every bot offline with him - one line, no per-bot removes,
+    # no stale-flag skips. Bring everyone back with the Leo session button.
+    if bot == "ALL":
+        r = tunnel_call("send_command", {"bot": LEO, "cmd": "/logout",
                                          "nowait": True})
-        results.append({"bot": n, "cmd": "bot remove",
-                        "status": "sent" if r.get("ok") else "failed",
-                        "detail": (r.get("result") or {}).get("line")
-                        or str(r.get("error") or r)[:120]})
-        _receipt_note(n, line, "sent" if r.get("ok") else "failed")
-    _audit("mission", "ALL offline (direct GM removes, flag-lag-proof) -> %d toons"
-           % len(results))
-    ok = any(r.get("status") == "sent" for r in results)
-    return {"ok": ok, "queried_at": _now(),
-            "result": results[0] if results else
-            {"status": "failed", "detail": "no census toons"},
-            "results": results}
+        okk = bool(r.get("ok"))
+        _audit("mission", "ALL offline -> /logout (master logout cascades "
+               "the fleet) -> %s"
+               % ((r.get("result") or {}).get("line", "?")))
+
+        def _relogin():
+            # operator 2026-12-02: all-offline logs Leo OUT, waits a few
+            # seconds, then logs him back IN (the session unit start) -
+            # the fleet follows the master both ways
+            time.sleep(5)
+            res = leo_action("start")
+            _audit("mission", "ALL offline follow-up: Leo re-login (start "
+                   "%s) -> ok=%s" % (LEO_UNIT, res.get("ok")))
+        threading.Thread(target=_relogin, daemon=True).start()
+        return {"ok": okk, "queried_at": _now(),
+                "note": "Leo is logging out (master logout takes every bot "
+                        "down with him); logging him back in after ~5s",
+                "result": r.get("result") or r}
 
 
 _MISSION_HANDLERS = {"status": lambda b, o, de, p, d: _op_status(b, d),
