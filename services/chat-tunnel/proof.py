@@ -666,6 +666,7 @@ SCENARIOS = [
 
 
 def main():
+    _t0 = time.time()
     tmp = tempfile.mkdtemp(prefix="chat-tunnel-proof-")
     t = Tunnel(tmp)
     failed = 0
@@ -679,7 +680,7 @@ def main():
                 print("FAIL  %s: %s" % (name, e))
     finally:
         t.stop()
-    print("%d/%d scenarios passed" % (len(SCENARIOS) - failed, len(SCENARIOS)))
+    print("%d/%d scenarios passed in %.1fs" % (len(SCENARIOS) - failed, len(SCENARIOS), time.time() - _t0))
     sys.exit(1 if failed else 0)
 
 

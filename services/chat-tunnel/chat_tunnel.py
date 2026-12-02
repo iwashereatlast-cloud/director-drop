@@ -65,7 +65,8 @@ WINDOW = float(os.environ.get("CHAT_TUNNEL_WINDOW", "30"))
 # class - the whisper + its confirm serializing is the PRICE of the
 # steal-proof binding, kept)
 PERBOT_PENDING = max(1, int(os.environ.get("CHAT_TUNNEL_PERBOT_PENDING", "1")))
-QUEUE_TIMEOUT = float(os.environ.get("CHAT_TUNNEL_QUEUE_TIMEOUT", "10"))
+# QUEUE_TIMEOUT is gone (2026-12-02 queue+drainer): callers never wait on a
+# slot anymore, so there is no queue wait to time out
 RETENTION = float(os.environ.get("CHAT_TUNNEL_RETENTION", str(24 * 3600)))
 PURGE_EVERY = float(os.environ.get("CHAT_TUNNEL_PURGE_EVERY", "60"))
 # minimum seconds between FIFO writes: the client/server throttle whispers,

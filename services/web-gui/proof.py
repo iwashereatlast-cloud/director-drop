@@ -313,6 +313,7 @@ def display_line(inner):
 
 
 def main():
+    _t0 = time.time()
     tmp = tempfile.mkdtemp(prefix="webgui-proof-")
     procs = []
     try:
@@ -1690,9 +1691,9 @@ def main():
 
     print()
     if FAIL == 0:
-        print("web-gui proof harness: %d pass / 0 fail" % PASS)
+        print("web-gui proof harness: %d pass / 0 fail in %.1fs" % (PASS, time.time() - _t0))
         return 0
-    print("web-gui proof harness: %d pass / %d FAIL" % (PASS, FAIL))
+    print("web-gui proof harness: %d pass / %d FAIL in %.1fs" % (PASS, FAIL, time.time() - _t0))
     return 1
 
 

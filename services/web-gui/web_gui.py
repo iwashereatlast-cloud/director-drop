@@ -1019,19 +1019,6 @@ def api_raw_op(payload):
         return {"ok": bool(r.get("ok")), "queried_at": _now(),
                 "kind": "channel", "channel": channel, "line": line,
                 "result": r.get("result") or r}
-    channel = str(payload.get("channel", "")).strip().lower()
-    if channel in ("guild", "raid", "party", "say"):
-        # LEO'S CHANNEL CONSOLE (operator 2026-11-29): raw lines to
-        # guild/raid/party/say from Leo's session - order_line passes
-        # '/'-commands verbatim
-        prefix = {"guild": "/g ", "raid": "/raid ",
-                  "party": "/p ", "say": "/s "}[channel]
-        line = prefix + raw
-        r = tunnel_call("send_command", {"bot": LEO, "cmd": line, "nowait": True})
-        _audit("operator-raw", "channel %s: %s" % (channel, raw))
-        return {"ok": bool(r.get("ok")), "queried_at": _now(),
-                "kind": "channel", "channel": channel, "line": line,
-                "result": r.get("result") or r}
     if not re.fullmatch(r"[A-Za-z]+", bot):
         return {"ok": False, "queried_at": _now(),
                 "error": {"code": "bad_request",
@@ -1177,336 +1164,278 @@ def api_doctor():
     return {"ok": True, "queried_at": _now(), "rows": rows, "text": text}
 
 
-def api_mission(bot, op, dest, payload=None):
-    """Submit ONE mission order through director's rails (submit_orders).
-    The GUI only builds the five templated shapes; validate() re-checks
-    everything (destination resolution, census, lease, whitelist)."""
-    if op not in MISSION_OPS:
-        return {"ok": False, "queried_at": _now(),
-                "error": {"code": "bad_request",
-                          "message": "op must be one of %s" %
-                                     ", ".join(MISSION_OPS)}}
-    if op == "raw":
-        # the operator console: no bot required (a '.'-command is Leo's
-        # own line); api_raw_op applies its own rails
-        return api_raw_op(payload or {})
-    if bot == LEO and op in ("online", "offline", "leave",
-                            "standdown", "state"):
-        # LEO IS THE MASTER SESSION (live 2026-11-29: 'its showing leo as
-        # offline, but not letting me bring him online - whats fighting
-        # itself?'). Nothing fights: 'bot add' cannot add the master to
-        # himself. His on/off IS the session unit.
-        _audit("mission", "refused %s for %s (the master session is not "
-               "a bot)" % (op, bot))
-        return {"ok": False, "queried_at": _now(),
-                "error": {"code": "refused",
-                          "message": "%s is the master session, not a "
-                                     "bot - his on/off is the Leo "
-                                     "session button (systemctl --user "
-                                     "%s %s)" % (bot,
-                                                 "start" if op == "online"
-                                                 else "stop", LEO_UNIT)}}
-    if not isinstance(bot, str) or not __import__("re").fullmatch(r"[A-Za-z]+", bot):
-        return {"ok": False, "queried_at": _now(),
-                "error": {"code": "bad_request",
-                          "message": "bad toon name %r" % (bot,)}}
+
+_SIMPLE_CMDS = {"leave": "leave", "maintenance": "maintenance",
+                "online": "bot add",
+                "standdown": "nc -new rpg,-grind,-quest,-gather,-follow"}
+
+
+def _op_vendor_here(bot, d):
+    # LOCATIONLESS SELL (operator 2026-11-25 + mod-playerbots docs:
+    # 'sell [ITEM LINK]' - the bot sells to the NEAREST vendor; no
+    # town, no teleport). A picked destination keeps the old
+    # town-teleport vendor RUN; NO destination = 's vendor' right
+    # where the bot stands, with the sell evidence in the feed.
+    r = d.submit_orders([{"bot": bot, "cmd": "s vendor"}],
+                        master=LEO, trusted=_trusted_live())
+    sold = d._watch_reply(bot, 4)
+    ok = bool(r) and r[0].get("status") in ("started", "sent")
+    _audit("mission", "%s vendor-here -> %s; answered: %s"
+           % (bot, r[0].get("status") if r else "no result",
+              (sold or "nothing")[:100]))
+    return {"ok": ok, "queried_at": _now(),
+            "result": r[0] if r else
+            {"status": "failed", "detail": "no result"},
+            "results": r,
+            "evidence": (sold or "")[:200]}
+
+
+def _op_status(bot, d):
+    # the readback op (operator ask: 'a function that does rpg status
+    # so i can see what the bots are doing'): one toon, or the whole
+    # flag-online census. A READ via the read-only command - never an
+    # order; ask_bot bypasses validate() by design. Defensive: an ask
+    # failure must answer the request, never kill the handler.
     try:
-        d = _director()
+        if bot == "ALL":
+            cen = db_call("get_online_census", {"account_like": CENSUS})
+            names = [r[0] for r in (cen.get("rows") or [])
+                     if str(r[6]) == "1"]
+            got = d.ask_all_bots(names, "rpg status", nowait=True)
+            answers = [{"bot": n,
+                        "status": "answered" if got.get(n) else "no answer",
+                        "detail": got.get(n) or ""} for n in names]
+            ok = any(x["status"] == "answered" for x in answers)
+            _audit("mission", "ALL status sweep -> %d answered of %d"
+                   % (sum(1 for x in answers
+                          if x["status"] == "answered"), len(answers)))
+            return {"ok": ok, "queried_at": _now(), "results": answers,
+                    "result": answers[0] if answers else
+                    {"status": "failed",
+                     "detail": "no online census toons"}}
+        a = d.ask_bot(bot, "rpg status", nowait=True)
     except Exception as e:
+        _audit("mission", "%s status -> ASK CRASHED: %s" % (bot, e))
         return {"ok": False, "queried_at": _now(),
-                "error": {"code": "director_unavailable",
-                          "message": "the mission engine is not loadable: %s" % e}}
-    if op == "vendor" and not (dest or "").strip():
-        # LOCATIONLESS SELL (operator 2026-11-25 + mod-playerbots docs:
-        # 'sell [ITEM LINK]' - the bot sells to the NEAREST vendor; no
-        # town, no teleport). A picked destination keeps the old
-        # town-teleport vendor RUN; NO destination = 's vendor' right
-        # where the bot stands, with the sell evidence in the feed.
-        r = d.submit_orders([{"bot": bot, "cmd": "s vendor"}],
-                            master=LEO, trusted=_trusted_live())
-        sold = d._watch_reply(bot, 4)
-        ok = bool(r) and r[0].get("status") in ("started", "sent")
-        _audit("mission", "%s vendor-here -> %s; answered: %s"
-               % (bot, r[0].get("status") if r else "no result",
-                  (sold or "nothing")[:100]))
-        return {"ok": ok, "queried_at": _now(),
-                "result": r[0] if r else
-                {"status": "failed", "detail": "no result"},
-                "results": r,
-                "evidence": (sold or "")[:200]}
-    if op in MISSION_DEST_OPS and bot != "ALL":
-        # Tier 1 (strict for missions): a mission costs a lease, a
-        # teleport and minutes - never spend it on a toon with neither
-        # live proof nor an online flag. Whispers stay permissive.
-        tr = api_truth(db_call("get_online_census",
-                               {"account_like": CENSUS}))
-        state = (tr.get("truth") or {}).get(bot, {}).get("state", "offline")
-        if state == "offline":
-            _audit("mission", "%s %s %s -> refused (Tier 1: no live proof "
-                   "and the DB flag says offline)" % (bot, op, dest or ""))
-            return {"ok": False, "queried_at": _now(),
-                "error": {"code": "refused",
-                          "message": "%s never answered a live probe and "
-                          "the DB flag says offline - missions are "
-                          "refused until the bot is verified (Tier 1)"
-                          % bot}}
-    if op == "status":
-        # the readback op (operator ask: 'a function that does rpg status
-        # so i can see what the bots are doing'): one toon, or the whole
-        # flag-online census. A READ via the read-only command - never an
-        # order; ask_bot bypasses validate() by design. nowait: a bot with
-        # a live pending answers instantly as no-answer instead of holding
-        # the request for the queue timeout (live 2026-12-02: 'what are
-        # you doing takes forever to fire'). Defensive: an ask failure
-        # must answer the request, never kill the handler.
+                "result": {"bot": bot, "status": "error",
+                           "detail": "the ask crashed: %s" % e},
+                "results": [{"bot": bot, "status": "error",
+                             "detail": str(e)}]}
+    _audit("mission", "%s status -> %s" % (bot, a or "no answer"))
+    return {"ok": a is not None, "queried_at": _now(),
+            "result": {"bot": bot,
+                       "status": "answered" if a else "no answer",
+                       "detail": a or ""},
+            "results": [{"bot": bot,
+                         "status": "answered" if a else "no answer",
+                         "detail": a or ""}]}
+
+
+def _op_farmzone(bot, dest, d):
+    # the operator's farm flow (2026-11-25): read the bot's skill via
+    # 'who <prof>', check the zone's lowest-tier requirement, only
+    # then run the summon-anchored mission. UNDER-SKILL IS A HARD
+    # ERROR - never a silent zone swap (operator: "fails silently and
+    # positively just buries the errors").
+    parts = (dest or "").split("|")
+    zname = (parts[0] or "").strip()
+    prof = (parts[1] or "").strip().lower() if len(parts) > 1 else ""
+    if prof not in GATHER_PROFS:
+        return {"ok": False, "queried_at": _now(),
+                "error": {"code": "bad_request",
+                          "message": "farmzone needs a profession: "
+                                     "mining, herb or skinning"}}
+    zrow = None
+    for z, mins in ZONE_GATHER_MIN.items():
+        if z.lower().replace(" ", "") == zname.lower().replace(" ", ""):
+            zrow, zname = mins, z
+            break
+    if zrow is None:
+        return {"ok": False, "queried_at": _now(),
+                "error": {"code": "bad_request",
+                          "message": "farmzone: no gather table for %r "
+                                     "yet (zones: %s)"
+                                     % (zname, ", ".join(ZONE_GATHER_MIN))}}
+    need = zrow[prof]
+    reply = d.ask_bot(bot, "who %s" % PROF_WHO[prof], wait=4)
+    if reply is None:
+        return {"ok": False, "queried_at": _now(),
+                "error": {"code": "readback",
+                          "message": "Error: %s did not answer 'who "
+                                     "%s' - the skill gate cannot run; "
+                                     "no farm started"
+                                     % (bot, PROF_WHO[prof])}}
+    m = re.search(r"(\d+)", reply)
+    if m is None:
+        return {"ok": False, "queried_at": _now(),
+                "error": {"code": "readback",
+                          "message": "Error: %s answered 'who %s' with "
+                                     "%r - no skill number found; no "
+                                     "farm started"
+                                     % (bot, PROF_WHO[prof],
+                                        reply[:120])}}
+    skill = int(m.group(1))
+    if skill < need:
+        return {"ok": False, "queried_at": _now(),
+                "error": {"code": "under_skilled",
+                          "message": "Error: %s's %s is %d - %s needs "
+                                     "%d (its lowest pickable tier); "
+                                     "train up or pick another zone"
+                                     % (bot, PROF_WHO[prof], skill,
+                                        zname, need)}}
+    _audit("mission", "%s farmzone %s (%s): skill %d >= %d - go"
+           % (bot, zname, prof, skill, need))
+    r = d.submit_orders([{"bot": bot, "cmd": "farmzone %s" % zname}],
+                        master=LEO, trusted=_trusted_live())
+    return {"ok": bool(r) and r[0].get("status") in ("started", "sent"),
+            "queried_at": _now(),
+            "result": r[0] if r else
+            {"status": "failed", "detail": "no result"},
+            "results": r,
+            "gate": {"skill": skill, "min": need, "prof": prof,
+                     "zone": zname}}
+
+
+def _op_vendor_all(bot, dest, d):
+    # every bags-full toon sells. NO DESTINATION = the locationless
+    # nearest-vendor sell for each (operator 2026-11-27: "the vendor
+    # run function still asks for a town" - it should not have to;
+    # mod docs: sell finds the NEAREST vendor). A picked town keeps
+    # the old town-teleport bulk run.
+    locationless = not (isinstance(dest, str) and dest.strip())
+    if not locationless and not _DEST_RE.fullmatch(dest.strip()):
+        return {"ok": False, "queried_at": _now(),
+            "error": {"code": "bad_request",
+                      "message": "vendor_all: bad destination name"}}
+    flagged = [w["toon"] for w in api_warnings().get("warnings", [])
+               if w.get("kind") == "bags_full"]
+    if not flagged:
+        return {"ok": True, "queried_at": _now(), "results": [],
+                "note": "no bags-full toons right now"}
+    orders = [{"bot": t, "cmd": "vendor %s" % dest.strip()}
+              for t in flagged]
+    results = d.submit_orders(orders, master=LEO,
+                              trusted=_trusted_live(), nowait=True)
+    ok = any(r.get("status") in ("started", "sent") for r in results)
+    _audit("mission", "ALL vendor_all %s -> %s"
+           % (dest, "; ".join("%s:%s" % (r.get("status"),
+                                         (r.get("detail") or "")[:80])
+                              for r in results)))
+    return {"ok": ok, "queried_at": _now(),
+            "result": results[0] if results else
+            {"status": "failed", "detail": "no result"},
+            "results": results}
+
+
+def _op_state(bot, dest, d):
+    preset = dest if isinstance(dest, str) else ""
+    if preset not in STATE_PRESETS:
+        return {"ok": False, "queried_at": _now(),
+            "error": {"code": "bad_request",
+                      "message": "state preset must be one of %s"
+                                 % ", ".join(STATE_PRESETS)}}
+    # THE OPERATOR'S ARCHITECTURE (2026-12-01, replacing the 2026-11-24
+    # readback->apply->readback loop that cost 10+ seconds per press):
+    # 'when a bot is issued a command set it as a STATE, then every
+    # 5 min ping nc ? and confirm the state matches' - the press SENDS
+    # (the whisper's reply-matching proves delivery); VERIFICATION is
+    # the keeper's periodic job, not per-press ceremony.
+    # multi-whisper presets are paced (back-to-back commands to the
+    # same bot get dropped by the client)
+    paced = []
+    for c in STATE_PRESETS[preset]:
         try:
-            if bot == "ALL":
-                cen = db_call("get_online_census", {"account_like": CENSUS})
-                names = [r[0] for r in (cen.get("rows") or [])
-                         if str(r[6]) == "1"]
-                got = d.ask_all_bots(names, "rpg status", nowait=True)
-                answers = [{"bot": n,
-                            "status": "answered" if got.get(n) else "no answer",
-                            "detail": got.get(n) or ""} for n in names]
-                ok = any(x["status"] == "answered" for x in answers)
-                _audit("mission", "ALL status sweep -> %d answered of %d"
-                       % (sum(1 for x in answers
-                              if x["status"] == "answered"), len(answers)))
-                return {"ok": ok, "queried_at": _now(), "results": answers,
-                        "result": answers[0] if answers else
-                        {"status": "failed",
-                         "detail": "no online census toons"}}
-            a = d.ask_bot(bot, "rpg status", nowait=True)
+            # NO nowait here: a multi-command preset is a sequenced
+            # leg - command 2 legitimately waits out command 1's
+            # pending (the #181 doctrine: fast-fail is for the
+            # operator's rapid-fire single whispers, not presets)
+            paced.extend(d.submit_orders(
+                [{"bot": bot, "cmd": c}], master=LEO,
+                trusted=_trusted_live()))
         except Exception as e:
-            _audit("mission", "%s status -> ASK CRASHED: %s" % (bot, e))
-            return {"ok": False, "queried_at": _now(),
-                    "result": {"bot": bot, "status": "error",
-                               "detail": "the ask crashed: %s" % e},
-                    "results": [{"bot": bot, "status": "error",
-                                 "detail": str(e)}]}
-        _audit("mission", "%s status -> %s" % (bot, a or "no answer"))
-        return {"ok": a is not None, "queried_at": _now(),
-                "result": {"bot": bot,
-                           "status": "answered" if a else "no answer",
-                           "detail": a or ""},
-                "results": [{"bot": bot,
-                             "status": "answered" if a else "no answer",
-                             "detail": a or ""}]}
-    if op == "farmzone":
-        # the operator's farm flow (2026-11-25): read the bot's skill via
-        # 'who <prof>', check the zone's lowest-tier requirement, only
-        # then run the summon-anchored mission. UNDER-SKILL IS A HARD
-        # ERROR - never a silent zone swap (operator: "fails silently and
-        # positively just buries the errors").
-        parts = (dest or "").split("|")
-        zname = (parts[0] or "").strip()
-        prof = (parts[1] or "").strip().lower() if len(parts) > 1 else ""
-        if prof not in GATHER_PROFS:
-            return {"ok": False, "queried_at": _now(),
-                    "error": {"code": "bad_request",
-                              "message": "farmzone needs a profession: "
-                                         "mining, herb or skinning"}}
-        zrow = None
-        for z, mins in ZONE_GATHER_MIN.items():
-            if z.lower().replace(" ", "") == zname.lower().replace(" ", ""):
-                zrow, zname = mins, z
-                break
-        if zrow is None:
-            return {"ok": False, "queried_at": _now(),
-                    "error": {"code": "bad_request",
-                              "message": "farmzone: no gather table for %r "
-                                         "yet (zones: %s)"
-                                         % (zname, ", ".join(ZONE_GATHER_MIN))}}
-        need = zrow[prof]
-        reply = d.ask_bot(bot, "who %s" % PROF_WHO[prof], wait=4)
-        if reply is None:
-            return {"ok": False, "queried_at": _now(),
-                    "error": {"code": "readback",
-                              "message": "Error: %s did not answer 'who "
-                                         "%s' - the skill gate cannot run; "
-                                         "no farm started"
-                                         % (bot, PROF_WHO[prof])}}
-        m = re.search(r"(\d+)", reply)
-        if m is None:
-            return {"ok": False, "queried_at": _now(),
-                    "error": {"code": "readback",
-                              "message": "Error: %s answered 'who %s' with "
-                                         "%r - no skill number found; no "
-                                         "farm started"
-                                         % (bot, PROF_WHO[prof],
-                                            reply[:120])}}
-        skill = int(m.group(1))
-        if skill < need:
-            return {"ok": False, "queried_at": _now(),
-                    "error": {"code": "under_skilled",
-                              "message": "Error: %s's %s is %d - %s needs "
-                                         "%d (its lowest pickable tier); "
-                                         "train up or pick another zone"
-                                         % (bot, PROF_WHO[prof], skill,
-                                            zname, need)}}
-        _audit("mission", "%s farmzone %s (%s): skill %d >= %d - go"
-               % (bot, zname, prof, skill, need))
-        r = d.submit_orders([{"bot": bot, "cmd": "farmzone %s" % zname}],
-                            master=LEO, trusted=_trusted_live())
-        return {"ok": bool(r) and r[0].get("status") in ("started", "sent"),
-                "queried_at": _now(),
-                "result": r[0] if r else
-                {"status": "failed", "detail": "no result"},
-                "results": r,
-                "gate": {"skill": skill, "min": need, "prof": prof,
-                         "zone": zname}}
-    if op == "vendor_all":
-        # every bags-full toon sells. NO DESTINATION = the locationless
-        # nearest-vendor sell for each (operator 2026-11-27: "the vendor
-        # run function still asks for a town" - it should not have to;
-        # mod docs: sell finds the NEAREST vendor). A picked town keeps
-        # the old town-teleport bulk run.
-        locationless = not (isinstance(dest, str) and dest.strip())
-        if not locationless and not _DEST_RE.fullmatch(dest.strip()):
-            return {"ok": False, "queried_at": _now(),
-                "error": {"code": "bad_request",
-                          "message": "vendor_all: bad destination name"}}
-        flagged = [w["toon"] for w in api_warnings().get("warnings", [])
-                   if w.get("kind") == "bags_full"]
-        if not flagged:
-            return {"ok": True, "queried_at": _now(), "results": [],
-                    "note": "no bags-full toons right now"}
-        orders = [{"bot": t, "cmd": "vendor %s" % dest.strip()}
-                  for t in flagged]
-        results = d.submit_orders(orders, master=LEO,
-                                  trusted=_trusted_live(), nowait=True)
-        ok = any(r.get("status") in ("started", "sent") for r in results)
-        _audit("mission", "ALL vendor_all %s -> %s"
-               % (dest, "; ".join("%s:%s" % (r.get("status"),
-                                             (r.get("detail") or "")[:80])
-                                  for r in results)))
-        return {"ok": ok, "queried_at": _now(),
-                "result": results[0] if results else
-                {"status": "failed", "detail": "no result"},
-                "results": results}
-    if op in MISSION_DEST_OPS:
-        if not isinstance(dest, str) or not _DEST_RE.fullmatch(dest.strip()):
-            return {"ok": False, "queried_at": _now(),
-                "error": {"code": "bad_request",
-                          "message": "%s needs a destination name (letters, "
-                                     "digits, spaces, max 40)" % op}}
-        orders = [{"bot": bot, "cmd": "%s %s" % (op, dest.strip())}]
-    elif op == "state":
-        preset = dest if isinstance(dest, str) else ""
-        if preset not in STATE_PRESETS:
-            return {"ok": False, "queried_at": _now(),
-                "error": {"code": "bad_request",
-                          "message": "state preset must be one of %s"
-                                     % ", ".join(STATE_PRESETS)}}
-        # THE OPERATOR'S ARCHITECTURE (2026-12-01, replacing the 2026-11-24
-        # readback->apply->readback loop that cost 10+ seconds per press):
-        # 'when a bot is issued a command set it as a STATE, then every
-        # 5 min ping nc ? and confirm the state matches' - the press SENDS
-        # (the whisper's reply-matching proves delivery); VERIFICATION is
-        # the keeper's periodic job, not per-press ceremony.
-        before = None
-        # multi-whisper presets are paced (back-to-back commands to the
-        # same bot get dropped by the client)
-        paced = []
-        for c in STATE_PRESETS[preset]:
-            try:
-                # NO nowait here: a multi-command preset is a sequenced
-                # leg - command 2 legitimately waits out command 1's
-                # pending (the #181 doctrine: fast-fail is for the
-                # operator's rapid-fire single whispers, not presets)
-                paced.extend(d.submit_orders(
-                    [{"bot": bot, "cmd": c}], master=LEO,
-                    trusted=_trusted_live()))
-            except Exception as e:
-                paced.append({"bot": bot, "cmd": c, "status": "failed",
-                              "detail": str(e)})
-            if len(STATE_PRESETS[preset]) > 1:
-                time.sleep(1)   # the per-bot queue serializes same-bot
-                                # sends anyway; no reason to wait longer
-        sent = bool(paced) and all(r.get("status") in ("started", "sent")
-                                   for r in paced)
-        for r in paced:
-            _receipt_note(r.get("bot", bot), r.get("detail", ""),
-                          r.get("status", "unknown"))
-        if sent:
-            _state_set(bot, preset)
-        _audit("mission", "%s state %s -> sent=%s (the keeper verifies "
-               "periodically)" % (bot, preset, sent))
-        detail = ("sent - the state keeper verifies it on its 5-minute "
-                  "rounds" if sent else
-                  "not sent - see the per-order results")
-        return {"ok": sent, "queried_at": _now(),
-                "result": {"bot": bot, "status":
-                           "sent" if sent else "unconfirmed",
-                           "detail": detail},
-                "results": paced,
-                "verify": "the state keeper verifies every 5 min "
-                          "(operator 2026-12-01: the press sends; the "
-                          "keeper confirms - no more per-press "
-                          "readback ceremony)"}
-    elif op == "disband":
-        # Leo's whole group, via the proven rails: a 'group remove' order
-        # per current member (validate() rewrites bots to the plain
-        # 'leave' whisper, humans to the GM remove, and checks live
-        # membership itself)
-        grp = db_call("get_group_membership", {"toon": LEO})
-        members = []
-        if grp.get("ok"):
-            members = [r[4] for r in grp.get("rows", [])
-                       if r[4] and r[4] != LEO]
-        if not members:
-            return {"ok": True, "queried_at": _now(), "results": [],
-                    "note": "%s is not in a group" % LEO}
-        orders = [{"bot": m, "cmd": "group remove"} for m in members]
-        # nowait: a broadcast never queue-waits behind a held slot
-        # (live 2026-12-02: 40 bots x 10s queue = a 5-minute page hang;
-        # at 7 whispers/s the writes themselves are ~6s - busy bots skip)
-        results = d.submit_orders(orders, master=LEO,
-                                  trusted=_trusted_live(), nowait=True)
-        ok = any(r.get("status") in ("started", "sent") for r in results)
-        _audit("mission", "ALL disband -> %s"
-               % "; ".join("%s:%s" % (r.get("status"),
-                                      (r.get("detail") or "")[:80])
-                           for r in results))
-        return {"ok": ok, "queried_at": _now(),
-                "result": results[0] if results else
-                {"status": "failed", "detail": "no result"},
-                "results": results}
-    elif op == "leave":
-        # the plain 'leave' whisper (LeaveGroupAction - the whitelisted,
-        # no-GM-needed way a bot drops its party/raid; validate() checks
-        # census/whitelist as always)
-        orders = [{"bot": bot, "cmd": "leave"}]
-    elif op == "maintenance":
-        orders = [{"bot": bot, "cmd": "maintenance"}]
-    elif op == "raw":
-        return api_raw_op(payload or {})
-    elif op in ("online", "offline"):
-        # master commands (.playerbots bot add/remove) - validate() checks
-        # the census state itself (refuses add-if-online / remove-if-offline)
-        cmd = "bot add" if op == "online" else "bot remove"
-        # TRUTH OVER FLAG, offline direction (live 2026-11-27 + 2026-12-02:
-        # 'take offline sends 0 orders on some bots' - the DB flag lags
-        # minutes on BOTH edges, so validate's 'already offline' census
-        # gate refuses removes for bots the flag wrongly shows offline).
-        # The operator pressing TAKE OFFLINE is the intent - send the
-        # master command directly, bypassing the census gate, audited.
-        if op == "offline" and bot != "ALL":
-            line = ".playerbots bot remove %s" % bot
-            r = tunnel_call("send_command", {"bot": LEO, "cmd": line,
-                                             "nowait": True})
-            okk = bool(r.get("ok"))
-            _audit("mission", "%s offline (operator intent over the stale "
-                   "DB flag) -> %s"
-                   % (bot, (r.get("result") or {}).get("line", "?")))
-            _receipt_note(bot, line, "sent" if okk else "failed")
-            return {"ok": okk, "queried_at": _now(),
-                    "note": "sent directly - the DB flag lags; the button "
-                            "press is the gate",
-                    "result": r.get("result") or r}
-        orders = [{"bot": bot, "cmd": cmd}]
-    else:                                          # standdown (nc doctrine)
-        orders = [{"bot": bot, "cmd": "nc -new rpg,-grind,-quest,-gather,-follow"}]
+            paced.append({"bot": bot, "cmd": c, "status": "failed",
+                          "detail": str(e)})
+        if len(STATE_PRESETS[preset]) > 1:
+            time.sleep(1)   # the per-bot queue serializes same-bot
+                            # sends anyway; no reason to wait longer
+    sent = bool(paced) and all(r.get("status") in ("started", "sent")
+                               for r in paced)
+    for r in paced:
+        _receipt_note(r.get("bot", bot), r.get("detail", ""),
+                      r.get("status", "unknown"))
+    if sent:
+        _state_set(bot, preset)
+    _audit("mission", "%s state %s -> sent=%s (the keeper verifies "
+           "periodically)" % (bot, preset, sent))
+    detail = ("sent - the state keeper verifies it on its 5-minute "
+              "rounds" if sent else
+              "not sent - see the per-order results")
+    return {"ok": sent, "queried_at": _now(),
+            "result": {"bot": bot, "status":
+                       "sent" if sent else "unconfirmed",
+                       "detail": detail},
+            "results": paced,
+            "verify": "the state keeper verifies every 5 min "
+                      "(operator 2026-12-01: the press sends; the "
+                      "keeper confirms - no more per-press "
+                      "readback ceremony)"}
+
+
+def _op_disband(bot, d):
+    # Leo's whole group, via the proven rails: a 'group remove' order
+    # per current member (validate() rewrites bots to the plain
+    # 'leave' whisper, humans to the GM remove, and checks live
+    # membership itself)
+    grp = db_call("get_group_membership", {"toon": LEO})
+    members = []
+    if grp.get("ok"):
+        members = [r[4] for r in grp.get("rows", [])
+                   if r[4] and r[4] != LEO]
+    if not members:
+        return {"ok": True, "queried_at": _now(), "results": [],
+                "note": "%s is not in a group" % LEO}
+    orders = [{"bot": m, "cmd": "group remove"} for m in members]
+    # nowait: a broadcast never queue-waits behind a held slot
+    # (live 2026-12-02: 40 bots x 10s queue = a 5-minute page hang;
+    # at 7 whispers/s the writes themselves are ~6s - busy bots skip)
+    return _submit_tail(bot, "disband", None, orders, d)
+
+
+def _op_offline(bot, d):
+    # master commands (.playerbots bot add/remove) - validate() checks
+    # the census state itself (refuses add-if-online / remove-if-offline)
+    # TRUTH OVER FLAG, offline direction (live 2026-11-27 + 2026-12-02:
+    # 'take offline sends 0 orders on some bots' - the DB flag lags
+    # minutes on BOTH edges, so validate's 'already offline' census
+    # gate refuses removes for bots the flag wrongly shows offline).
+    # The operator pressing TAKE OFFLINE is the intent - send the
+    # master command directly, bypassing the census gate, audited.
+    if bot != "ALL":
+        line = ".playerbots bot remove %s" % bot
+        r = tunnel_call("send_command", {"bot": LEO, "cmd": line,
+                                         "nowait": True})
+        okk = bool(r.get("ok"))
+        _audit("mission", "%s offline (operator intent over the stale "
+               "DB flag) -> %s"
+               % (bot, (r.get("result") or {}).get("line", "?")))
+        _receipt_note(bot, line, "sent" if okk else "failed")
+        return {"ok": okk, "queried_at": _now(),
+                "note": "sent directly - the DB flag lags; the button "
+                        "press is the gate",
+                "result": r.get("result") or r}
+    return _submit_tail(bot, "offline", None,
+                        [{"bot": bot, "cmd": "bot remove"}], d)
+
+
+_MISSION_HANDLERS = {"status": lambda b, o, de, p, d: _op_status(b, d),
+                     "farmzone": lambda b, o, de, p, d: _op_farmzone(b, de, d),
+                     "vendor_all": lambda b, o, de, p, d: _op_vendor_all(b, de, d),
+                     "state": lambda b, o, de, p, d: _op_state(b, de, d),
+                     "disband": lambda b, o, de, p, d: _op_disband(b, d),
+                     "offline": lambda b, o, de, p, d: _op_offline(b, d)}
+
+
+def _submit_tail(bot, op, dest, orders, d):
     try:
         # the manual single-whisper ops fast-fail on a busy bot
         # (live 2026-12-02: whispers queued behind the bot's live pending
@@ -1549,6 +1478,84 @@ def api_mission(bot, op, dest, payload=None):
             "result": results[0] if results else
             {"status": "failed", "detail": "no result"},
             "results": results}
+
+
+
+def api_mission(bot, op, dest, payload=None):
+    """Submit ONE mission order through director's rails (submit_orders).
+    The GUI only builds the five templated shapes; validate() re-checks
+    everything (destination resolution, census, lease, whitelist)."""
+    if op not in MISSION_OPS:
+        return {"ok": False, "queried_at": _now(),
+                "error": {"code": "bad_request",
+                          "message": "op must be one of %s" %
+                                     ", ".join(MISSION_OPS)}}
+    if op == "raw":
+        # the operator console: no bot required (a '.'-command is Leo's
+        # own line); api_raw_op applies its own rails
+        return api_raw_op(payload or {})
+    if bot == LEO and op in ("online", "offline", "leave",
+                            "standdown", "state"):
+        # LEO IS THE MASTER SESSION (live 2026-11-29: 'its showing leo as
+        # offline, but not letting me bring him online - whats fighting
+        # itself?'). Nothing fights: 'bot add' cannot add the master to
+        # himself. His on/off IS the session unit.
+        _audit("mission", "refused %s for %s (the master session is not "
+               "a bot)" % (op, bot))
+        return {"ok": False, "queried_at": _now(),
+                "error": {"code": "refused",
+                          "message": "%s is the master session, not a "
+                                     "bot - his on/off is the Leo "
+                                     "session button (systemctl --user "
+                                     "%s %s)" % (bot,
+                                                 "start" if op == "online"
+                                                 else "stop", LEO_UNIT)}}
+    if not isinstance(bot, str) or not __import__("re").fullmatch(r"[A-Za-z]+", bot):
+        return {"ok": False, "queried_at": _now(),
+                "error": {"code": "bad_request",
+                          "message": "bad toon name %r" % (bot,)}}
+    try:
+        d = _director()
+    except Exception as e:
+        return {"ok": False, "queried_at": _now(),
+                "error": {"code": "director_unavailable",
+                          "message": "the mission engine is not loadable: %s" % e}}
+    if op == "vendor" and not (dest or "").strip():
+        return _op_vendor_here(bot, d)
+    if op in MISSION_DEST_OPS and bot != "ALL":
+        # Tier 1 (strict for missions): a mission costs a lease, a
+        # teleport and minutes - never spend it on a toon with neither
+        # live proof nor an online flag. Whispers stay permissive.
+        tr = api_truth(db_call("get_online_census",
+                               {"account_like": CENSUS}))
+        state = (tr.get("truth") or {}).get(bot, {}).get("state", "offline")
+        if state == "offline":
+            _audit("mission", "%s %s %s -> refused (Tier 1: no live proof "
+                   "and the DB flag says offline)" % (bot, op, dest or ""))
+            return {"ok": False, "queried_at": _now(),
+                "error": {"code": "refused",
+                          "message": "%s never answered a live probe and "
+                          "the DB flag says offline - missions are "
+                          "refused until the bot is verified (Tier 1)"
+                          % bot}}
+    handler = _MISSION_HANDLERS.get(op)
+    if handler is not None:
+        return handler(bot, op, dest, payload, d)
+    handler = _MISSION_HANDLERS.get(op)
+    if handler is not None:
+        return handler(bot, op, dest, payload, d)
+    # order-building ops fall through to the shared submit tail
+    if op in MISSION_DEST_OPS:
+        if not isinstance(dest, str) or not _DEST_RE.fullmatch(dest.strip()):
+            return {"ok": False, "queried_at": _now(),
+                "error": {"code": "bad_request",
+                          "message": "%s needs a destination name (letters, "
+                                     "digits, spaces, max 40)" % op}}
+        orders = [{"bot": bot, "cmd": "%s %s" % (op, dest.strip())}]
+    else:
+        # leave / maintenance / online / standdown: one templated whisper
+        orders = [{"bot": bot, "cmd": _SIMPLE_CMDS[op]}]
+    return _submit_tail(bot, op, dest, orders, d)
 
 
 # ------------------------------------------------------------------ page ----

@@ -10,6 +10,9 @@ Run: python3 tests/test_presence.py
 import os
 import subprocess
 import sys
+import time
+
+_T0 = time.time()
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import director  # noqa: E402  (module import runs no DB calls)
@@ -188,5 +191,5 @@ check("patrol: a steady online fleet gets nothing",
       sent == sent2, True)
 director.census, director.execute, director._lease_kind = real_census, real_execute, real_lease
 
-print("presence heartbeat tests: %s" % ("ALL PASS" if not FAILS else "FAILURES: " + ", ".join(FAILS)))
+print("presence heartbeat tests: %s in %.1fs" % (("ALL PASS" if not FAILS else "FAILURES: " + ", ".join(FAILS)), time.time() - _T0))
 sys.exit(1 if FAILS else 0)

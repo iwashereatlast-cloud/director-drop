@@ -91,6 +91,8 @@ def wait_http(url, tries=100):
 
 
 def main():
+    global _t0
+    _t0 = time.time()
     tmp = tempfile.mkdtemp(prefix="director-wiring-")
     sock_path = os.path.join(tmp, "db-search.sock")
     log_path = os.path.join(tmp, "leo.log")
@@ -1111,7 +1113,7 @@ def main():
 
 def finish():
     print("service wiring tests: %s" %
-          ("ALL PASS" if not FAIL else "FAILURES: %d" % FAIL))
+          (("ALL PASS" if not FAIL else "FAILURES: %d" % FAIL) + " in %.1fs" % (time.time() - _t0)))
     return 1 if FAIL else 0
 
 
