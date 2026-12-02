@@ -106,7 +106,24 @@ binds), `WEBGUI_TUNNEL` (http://127.0.0.1:8765), `WEBGUI_DBSEARCH_SOCK`
 (/tmp/db-search.sock), `WEBGUI_LEO` (Leo — the shell toon: own table row
 + group), `WEBGUI_LEO_UNIT` (leo.service — the unit the Leo button
 starts/stops), `WEBGUI_CENSUS` (i_was_here — account prefix for the bot
-table), `WEBGUI_TIMEOUT` (15 s per backend call).
+table), `WEBGUI_TIMEOUT` (15 s per backend call), `WEBGUI_WORLD_STALE` (900 s —
+worldserver heartbeat staleness verdict), `WEBGUI_STATE_POLL` (300 s —
+the rolling state keeper's round; 0 = off), `WEBGUI_STATE_WAIT` (15 s —
+per-bot `nc ?` answer wait inside a keeper round).
+
+## The rolling state keeper
+
+A desired state is a durable record (`WEBGUI_STATES_FILE`, the same
+registry the mission column reads), and a background thread enforces it:
+every `WEBGUI_STATE_POLL` seconds the keeper asks `nc ?` (fast-fail — a
+bot with a live pending is left to the next round) on every ONLINE bot
+that has a desired state, compares the readback against the preset's
+markers, and re-sends the preset only when it drifted. Offline bots are
+never pinged. The round's counters (rounds / checked / drifted /
+re-asserted / unverified / busy) are exposed as `state_keeper` in
+`/api/overview`, and every drift + re-assert lands in the audit trail.
+State button presses stay SEND-only — verification is the keeper's job,
+not a per-press toll.
 
 The mission drawer imports `director.py` (the mission owner) in-process
 and uses the SAME env defaults as the daemon (`DIRECTOR_DBSEARCH_SOCK`,

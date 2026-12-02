@@ -51,6 +51,9 @@ Env knobs (all optional):
                         starts/stops)
   WEBGUI_CENSUS         i_was_here  (account prefix for the bot status table)
   WEBGUI_TIMEOUT        15          (seconds, per backend call)
+  WEBGUI_WORLD_STALE    900         (worldserver heartbeat staleness, s)
+  WEBGUI_STATE_POLL     300         (state keeper round, s; 0 = off)
+  WEBGUI_STATE_WAIT     15          (per-bot nc ? answer wait in a round, s)
 
 Run: python3 web_gui.py serve
 """
@@ -81,12 +84,24 @@ AUDIT = os.environ.get("WEBGUI_AUDIT",
 POS_POLL = float(os.environ.get("WEBGUI_POS_POLL", "300"))
 # the probe sweep pace (operator speed pass 2026-12-01: the old fixed
 # 1s/probe made a 21-bot sweep take 21s of pure sleeping; the bot
-# handles 80+ chats/sec live)
-PROBE_PACE = float(os.environ.get("WEBGUI_PROBE_PACE", "0.2"))
+# handles 9 whispers/s live, so the sweep paces at ~7/s - a 40-bot
+# guild probe lands in ~6s)
+PROBE_PACE = float(os.environ.get("WEBGUI_PROBE_PACE", "0.14"))
 # how long phase 2 waits for probe answers (the real relay can take
 # longer than a probe-a-time 5s window; live 2026-11-23: Edgar's answer
 # was matched by the tunnel AFTER the poller had already given up)
 POS_WAIT = float(os.environ.get("WEBGUI_POS_WAIT", "25"))
+# the worldserver heartbeat verdict: the server rewrites its uptime row
+# every ~10-15 min; older than this reads "silent". Env knob so tests do
+# not inherit the 900s product default
+WORLD_STALE = float(os.environ.get("WEBGUI_WORLD_STALE", "900"))
+# the rolling STATE KEEPER (operator 2026-12-01: 'set it as a STATE, then
+# every 5 min ping nc ? and confirm the state matches'): the desired
+# state is the durable STATES registry; every STATE_POLL seconds the
+# keeper re-reads nc ? on ONLINE state-bots and re-sends only what
+# drifted. 0 = off.
+STATE_POLL = float(os.environ.get("WEBGUI_STATE_POLL", "300"))
+KEEPER_WAIT = float(os.environ.get("WEBGUI_STATE_WAIT", "15"))
 # the operator's review cursor: everything since the last 'mark reviewed'
 REVIEW_FILE = os.environ.get(
     "WEBGUI_REVIEW_FILE",
@@ -274,6 +289,105 @@ def _state_clear(bot):
     _states_save()
 
 
+KEEPER_STATS = {"rounds": 0, "checked": 0, "unverified": 0, "busy": 0,
+                "drifted": 0, "reasserted": 0, "last_round": None,
+                "last_detail": ""}
+
+
+def _keeper_online(cen):
+    """The online set for a keeper round: the census flag, plus any toon
+    with a fresh live probe answer (the DB flag lies both ways, A5)."""
+    online = set()
+    for row in (cen.get("rows") or []):
+        if str(row[6]) == "1":
+            online.add(str(row[0]).lower())
+    horizon = max(120.0, 2 * max(30.0, POS_POLL))
+    now = time.time()
+    with POSITIONS_LOCK:
+        for name, p in POSITIONS.items():
+            if now - p.get("ts", 0) < horizon:
+                online.add(name.lower())
+    return online
+
+
+def _state_keeper():
+    """The rolling verifier (operator 2026-12-01: the press SENDS, the
+    keeper CONFIRMS every 5 minutes - no per-press readback ceremony).
+    Per round: for every bot with a desired state that is ONLINE, ask
+    nc ? (fast-fail - a bot with a live pending is left to the next
+    round), compare the readback against the preset's markers, and
+    re-send the preset ONLY on drift. Offline bots are never pinged."""
+    while True:
+        try:
+            snap = {k: v for k, v in STATES.items()
+                    if (v or {}).get("state") in STATE_PRESETS}
+            cen = db_call("get_online_census", {"account_like": CENSUS})
+            online = _keeper_online(cen) if cen.get("ok") else set()
+            names = {}
+            for row in (cen.get("rows") or []):
+                names[str(row[0]).lower()] = str(row[0])
+            checked = unverified = busy = drifted = reasserted = 0
+            for key, rec in sorted(snap.items()):
+                if key not in online:
+                    continue          # offline: skip, never ping
+                name = names.get(key, key.capitalize())
+                r = tunnel_call("send_command",
+                                {"bot": name, "cmd": "nc ?", "nowait": True})
+                if not r.get("ok"):
+                    busy += 1         # live pending held by someone else
+                    continue
+                cid = (r.get("result") or {}).get("correlation_id")
+                checked += 1
+                reply = None
+                t0 = time.time()
+                while cid and time.time() - t0 < KEEPER_WAIT:
+                    rr = tunnel_call("get_reply", {"correlation_id": cid})
+                    res = rr.get("result") or {}
+                    rep = res.get("reply")
+                    if rep:
+                        reply = str(rep.get("command") or "")
+                        break
+                    sent = res.get("sent") or {}
+                    if sent.get("status") in ("timeout", "expired"):
+                        break
+                    time.sleep(1)
+                if reply is None:
+                    unverified += 1
+                    continue
+                markers = PRESET_MARKERS.get(rec.get("state"), [])
+                low = reply.lower()
+                confirmed = True if markers == [""] \
+                    else all(m in low for m in markers)
+                if not confirmed:
+                    drifted += 1
+                    _audit("keeper", "%s drifted from %s (nc ?: %r) - "
+                           "re-asserting" % (name, rec.get("state"),
+                                             reply[:120]))
+                    try:
+                        api_mission(name, "state", rec.get("state"))
+                        reasserted += 1
+                    except Exception as e:
+                        _audit("keeper", "%s re-assert CRASHED: %s"
+                               % (name, e))
+            KEEPER_STATS.update(rounds=KEEPER_STATS["rounds"] + 1,
+                                checked=KEEPER_STATS["checked"] + checked,
+                                unverified=KEEPER_STATS["unverified"]
+                                + unverified,
+                                busy=KEEPER_STATS["busy"] + busy,
+                                drifted=KEEPER_STATS["drifted"] + drifted,
+                                reasserted=KEEPER_STATS["reasserted"]
+                                + reasserted,
+                                last_round=_now(),
+                                last_detail="checked %d, drifted %d, "
+                                            "re-asserted %d, unverified %d, "
+                                            "busy %d"
+                                            % (checked, drifted, reasserted,
+                                               unverified, busy))
+        except Exception as e:
+            print("state keeper: round failed: %r" % (e,), flush=True)
+        time.sleep(max(5.0, STATE_POLL))
+
+
 def _now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -430,7 +544,7 @@ def _position_loop():
                            .get("correlation_id")) if r.get("ok") else None
                     if cid:
                         pending[cid] = name
-                    time.sleep(1)          # pace the FIFO writes
+                    time.sleep(PROBE_PACE)   # pace the FIFO writes
             deadline = time.time() + max(10.0, POS_WAIT)
             while pending and time.time() < deadline:
                 time.sleep(1)
@@ -590,7 +704,7 @@ def api_world_uptime():
         return {"ok": False, "state": "unknown",
                 "reason": "bad heartbeat row"}
     age = time.time() - (st + up)
-    out = {"ok": True, "state": "up" if age <= 900 else "silent",
+    out = {"ok": True, "state": "up" if age <= WORLD_STALE else "silent",
            "age_s": int(age), "starttime": st, "uptime_s": up,
            "maxplayers": maxp}
     if WORLD_SEEN["starttime"] is not None and st != WORLD_SEEN["starttime"]:
@@ -611,6 +725,7 @@ def api_overview():
            "missions": api_missions(),
            "handplay": api_handplay(),
            "states": dict(STATES),
+           "state_keeper": dict(KEEPER_STATS),
            "positions": api_positions(),
            "levels": dict(LEVELS),
            "progress": db_call("get_leveling_progress",
@@ -1295,7 +1410,8 @@ def api_mission(bot, op, dest, payload=None):
                 paced.append({"bot": bot, "cmd": c, "status": "failed",
                               "detail": str(e)})
             if len(STATE_PRESETS[preset]) > 1:
-                time.sleep(5)
+                time.sleep(1)   # the per-bot queue serializes same-bot
+                                # sends anyway; no reason to wait longer
         sent = bool(paced) and all(r.get("status") in ("started", "sent")
                                    for r in paced)
         for r in paced:
@@ -2510,6 +2626,8 @@ def main():
     if POS_POLL > 0:
         threading.Thread(target=_position_loop, daemon=True).start()
         threading.Thread(target=_ai_reset_watcher, daemon=True).start()
+    if STATE_POLL > 0:
+        threading.Thread(target=_state_keeper, daemon=True).start()
     srv = ThreadingHTTPServer((BIND, PORT), Handler)
     print("web-gui: http://%s:%d/ (tunnel %s, db-search %s, leo %s [%s], "
           "census prefix %r)" % (BIND, PORT, TUNNEL, DB_SOCK, LEO, LEO_UNIT,

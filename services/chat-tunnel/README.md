@@ -136,8 +136,8 @@ anything starting with `.` goes out verbatim, everything else as `/w <bot> <cmd>
 `CHAT_TUNNEL_LOG` (/tmp/leo.log), `CHAT_TUNNEL_FIFO` (/tmp/leo.in),
 `CHAT_TUNNEL_PORT` (8765), `CHAT_TUNNEL_WINDOW` (30 s),
 `CHAT_TUNNEL_RETENTION` (24 h), `CHAT_TUNNEL_PURGE_EVERY` (60 s),
-`CHAT_TUNNEL_PACE` (1.0 s min between FIFO writes — the client/server
-throttles whispers, so bursts get dropped in-game; sends are serialized
+`CHAT_TUNNEL_PACE` (0.14 s min between FIFO writes — ~7 whispers/s, the
+live-proven safe rate for a client that absorbs 9/s; sends are serialized
 and spaced), `CHAT_TUNNEL_MAX_ROWS` (100000 hard cap), `CHAT_TUNNEL_DB`
 (`<repo>/services/chat-tunnel/tunnel.db`).
 

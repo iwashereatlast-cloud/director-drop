@@ -346,6 +346,10 @@ def main():
             "DIRECTOR_FARM_REFRESH": "20",
             "WEBGUI_AUDIT": os.path.join(tmp, "webgui-audit.jsonl"),
             "WEBGUI_POS_POLL": "3600",   # one cycle at startup, then quiet
+            "WEBGUI_PROBE_PACE": "1.0",  # keep the old sweep timing in the
+                                         # harness; the faster default is
+                                         # for the live fleet, not the pins
+            "WEBGUI_STATE_POLL": "0",    # keeper pinned on a dedicated GUI
             "WEBGUI_HANDPLAY_FILE": os.path.join(tmp, "handplay.json"),
             "WEBGUI_STATES_FILE": os.path.join(tmp, "webgui-states.json"),
             "WEBGUI_REVIEW_FILE": os.path.join(tmp, "webgui-last-review.json"),
@@ -952,6 +956,9 @@ def main():
               json.dumps(t1w)[:260])
         nc2stop["v"] = True
 
+        # --- 6b4. (the rolling STATE KEEPER is pinned in section 7b below,
+        # on a dedicated GUI instance, so its nc ? traffic never lands in
+        # the middle of the mission pins above)
         st, mf, _ = http("POST", base + "/api/mission",
                          {"bot": "Ayla", "op": "farm", "dest": "BootyBay"})
         check("farm order starts the gather keeper",
@@ -1347,6 +1354,95 @@ def main():
               st == 200 and isinstance(lstart.get("ok"), bool)
               and isinstance(lstart.get("active"), bool)
               and "unit" in lstart, json.dumps(lstart)[:200])
+
+        # --- 7b. the rolling STATE KEEPER (desired state + rolling
+        # verifier): a dedicated GUI instance with a fast keeper round,
+        # pinned LAST among the tunnel-traffic sections so its nc ? traffic
+        # never lands in the middle of the mission pins above. Cecil is
+        # pre-seeded OFFLINE with a desired state - the keeper must never
+        # ping him.
+        kport = 18768
+        kbase = "http://127.0.0.1:%d" % kport
+        kstates = os.path.join(tmp, "keeper-states.json")
+        with open(kstates, "w") as f:
+            json.dump({"cecil": {"state": "grind", "ts": time.time()}}, f)
+        procs.append(start_gui(kport, "127.0.0.1", {
+            "WEBGUI_TUNNEL": "http://127.0.0.1:%d" % tunnel_port,
+            "WEBGUI_DBSEARCH_SOCK": db_sock,
+            "WEBGUI_CENSUS": "i_was_here",
+            "WEBGUI_LEO": "Leo",
+            "DIRECTOR_DBSEARCH_SOCK": db_sock,
+            "DIRECTOR_TUNNEL_URL": "http://127.0.0.1:%d/" % tunnel_port,
+            "DIRECTOR_LEASES_FILE": leases_path,
+            "WEBGUI_AUDIT": os.path.join(tmp, "keeper-audit.jsonl"),
+            "WEBGUI_POS_POLL": "3600",
+            "WEBGUI_HANDPLAY_FILE": os.path.join(tmp, "keeper-handplay.json"),
+            "WEBGUI_STATES_FILE": kstates,
+            "WEBGUI_REVIEW_FILE": os.path.join(tmp, "keeper-review.json"),
+            "WEBGUI_STATE_POLL": "2",
+            "WEBGUI_STATE_WAIT": "6",
+        }))
+        check("the keeper GUI came up", wait_port(kport))
+        st, kgr, _ = http("POST", kbase + "/api/mission",
+                          {"bot": "Ayla", "op": "state", "dest": "grind"})
+        check("keeper fixture: Ayla's desired state is recorded",
+              kgr.get("ok") is True, json.dumps(kgr)[:160])
+
+        def drift_feeder():
+            # answer every pending nc ? for Ayla with a readback that
+            # does NOT contain grind - the drift the keeper must catch
+            while not kstop["v"]:
+                st, ev, _ = http("GET", kbase + "/api/events?after_id=0"
+                                 "&limit=1000")
+                for x in (ev.get("result") or {}).get("events", []):
+                    if x.get("direction") == "sent" \
+                            and x.get("command") == "nc ?" \
+                            and x.get("status") == "pending" \
+                            and x.get("target") == "Ayla":
+                        with open(log, "a") as f:
+                            f.write(display_line(
+                                "[Ayla] [whisper]: Strategies: +follow")
+                                + "\n")
+                            f.flush()
+                        time.sleep(0.6)
+                time.sleep(0.4)
+
+        kstop = {"v": False}
+        threading.Thread(target=drift_feeder, daemon=True).start()
+        kaudit = os.path.join(tmp, "keeper-audit.jsonl")
+        drift_seen = reassert_seen = False
+        for _ in range(40):
+            time.sleep(1)
+            if os.path.exists(kaudit):
+                txt = open(kaudit).read()
+                if '"keeper"' in txt and "drifted" in txt:
+                    drift_seen = True
+            st, ev, _ = http("GET", kbase + "/api/events?after_id=0&limit=1000")
+            sent = [(x.get("target"), x.get("command")) for x in
+                    (ev.get("result") or {}).get("events", [])
+                    if x.get("direction") == "sent"]
+            if any(t == "Ayla" and c == "nc ?" for t, c in sent) \
+                    and any(t == "Ayla" and c
+                            and "-new rpg,+grind,-follow" in c for t, c in sent):
+                reassert_seen = True
+            if drift_seen and reassert_seen:
+                break
+        kstop["v"] = True
+        check("the keeper detects drift (nc ? readback without grind) and "
+              "audits it", drift_seen)
+        check("the keeper re-sends only the drifted preset", reassert_seen)
+        st, ev, _ = http("GET", kbase + "/api/events?after_id=0&limit=1000")
+        cecil_asks = [x for x in (ev.get("result") or {}).get("events", [])
+                      if x.get("direction") == "sent"
+                      and x.get("target") == "Cecil"]
+        check("the keeper never pings an offline bot (Cecil has a desired "
+              "state but flag 0)", not cecil_asks,
+              json.dumps(cecil_asks)[:160])
+        st, kov, _ = http("GET", kbase + "/api/overview")
+        ks = kov.get("state_keeper") or {}
+        check("overview exposes the keeper stats (rounds/drifted)",
+              ks.get("rounds", 0) >= 1 and ks.get("drifted", 0) >= 1,
+              json.dumps(ks)[:200])
 
         # --- 8. graceful degradation: both siblings down -------------------
         dead_port = 18767

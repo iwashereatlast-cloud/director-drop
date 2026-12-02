@@ -71,7 +71,7 @@ PURGE_EVERY = float(os.environ.get("CHAT_TUNNEL_PURGE_EVERY", "60"))
 # so bursts get dropped - sends are serialized and spaced by this
 # operator 2026-12-01: the bot handles 80+ chats/sec live (sell
 # lists); the old 1.0s/write throttle left ~50x headroom.
-PACE = float(os.environ.get("CHAT_TUNNEL_PACE", "0.15"))
+PACE = float(os.environ.get("CHAT_TUNNEL_PACE", "0.14"))   # ~7 whispers/s
 _send_lock = threading.Lock()
 _last_send = [0.0]
 MAX_ROWS = int(os.environ.get("CHAT_TUNNEL_MAX_ROWS", "100000"))
