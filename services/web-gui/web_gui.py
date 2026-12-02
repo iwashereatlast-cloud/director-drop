@@ -516,6 +516,7 @@ POS_RE = __import__("re").compile(
     r"([-\d.]+) ([-\d.]+) ([-\d.]+) (\d+) [-\d.]+ \|([^|]*)\|")
 POSITIONS = {}
 POSITIONS_LOCK = threading.Lock()
+SWEEP_NOW = threading.Event()   # set by /api/sweep: fire a probe cycle now
 
 
 def _position_loop():
@@ -584,7 +585,9 @@ def _position_loop():
                         del pending[cid]
         except Exception:
             pass
-        time.sleep(max(30.0, POS_POLL))
+        # wake immediately when /api/sweep fires, else wait out the cycle
+        SWEEP_NOW.wait(max(30.0, POS_POLL))
+        SWEEP_NOW.clear()
 
 
 # the LEVEL TRACKER store (operator 2026-11-30: 'shows how close they
@@ -686,6 +689,22 @@ def api_positions():
     with POSITIONS_LOCK:
         return {"ok": True, "queried_at": _now(),
                 "positions": {k: dict(v) for k, v in POSITIONS.items()}}
+
+
+def api_sweep():
+    """THE DB SWEEP (operator 2026-12-02: 'bots logged out for 3 minutes
+    still show online on the website'). The DB online flag lags minutes on
+    both edges (A5); the live truth is a probe answer. This fires one
+    position-probe cycle over the whole census NOW instead of waiting for
+    the poller's next round - the table's online column reconciles from
+    those answers (live vs online(DB) vs offline)."""
+    cen = db_call("get_online_census", {"account_like": CENSUS})
+    n = len(cen.get("rows") or []) if cen.get("ok") else 0
+    SWEEP_NOW.set()
+    _audit("sweep", "db sweep fired over %d census toons" % n)
+    return {"ok": True, "queried_at": _now(), "toons": n,
+            "note": "live probe cycle fired - the online column reconciles "
+                    "from probe answers, not the stale DB flag"}
 
 
 WORLD_SEEN = {"starttime": None}
@@ -1447,8 +1466,17 @@ def _op_offline(bot, d):
         def _relogin():
             # operator 2026-12-02: all-offline logs Leo OUT, waits a few
             # seconds, then logs him back IN (the session unit start) -
-            # the fleet follows the master both ways
+            # the fleet follows the master both ways. If /logout did not
+            # take (Leo still active), fall back to stopping the session
+            # unit - proven reliable live ("turning the leo session off
+            # worked") - before bringing him back.
             time.sleep(5)
+            if leo_active():
+                res = leo_action("stop")
+                _audit("mission", "ALL offline: /logout did not log Leo "
+                       "out - session-stop fallback -> ok=%s"
+                       % res.get("ok"))
+                time.sleep(5)
             res = leo_action("start")
             _audit("mission", "ALL offline follow-up: Leo re-login (start "
                    "%s) -> ok=%s" % (LEO_UNIT, res.get("ok")))
@@ -1468,6 +1496,19 @@ _MISSION_HANDLERS = {"status": lambda b, o, de, p, d: _op_status(b, d),
 
 
 def _submit_tail(bot, op, dest, orders, d):
+    if bot == "ALL" and op != "online":
+        # OFFLINE = RESET TO DEFAULT (operator 2026-12-02): a broadcast
+        # must not whisper-command bots that are offline (live: stand-down
+        # lines queued for offline Barret/Umaro who had no mission).
+        # 'online' is the exception - its whole job is waking offline bots.
+        tr = api_truth(db_call("get_online_census", {"account_like": CENSUS}))
+        states = tr.get("truth") or {}
+        before = len(orders)
+        orders = [o for o in orders
+                  if (states.get(str(o.get("bot", "")), {})
+                      .get("state") != "offline")]
+        _audit("mission", "ALL %s: %d of %d toons online - offline bots "
+               "skipped (reset to default)" % (op, len(orders), before))
     try:
         # the manual single-whisper ops fast-fail on a busy bot
         # (live 2026-12-02: whispers queued behind the bot's live pending
@@ -1703,6 +1744,7 @@ letter-spacing:.06em;color:var(--dim);margin-bottom:6px}
     <button id="fleet-offline" class="warn">all offline</button>
     <button id="disband" class="warn">disband party</button>
     <button id="status-sweep" class="warn">status sweep</button>
+    <button id="db-sweep" class="warn">db sweep</button>
     <button id="panic" style="background:var(--err)">STAND DOWN ALL</button>
   </div>
 </header>
@@ -2199,6 +2241,12 @@ $('fleet-online').onclick=async()=>{
   b.dataset.armed='0';b.textContent='all online';b.disabled=true;
   await jpost('/api/mission',{bot:'ALL',op:'online'});b.disabled=false;setTimeout(loadOverview,1500);
 };
+$('db-sweep').onclick=async()=>{
+  const b=$('db-sweep'); b.disabled=true; b.textContent='sweeping...';
+  await jget('/api/sweep');
+  b.textContent='db sweep'; b.disabled=false;
+  setTimeout(loadOverview,2500);
+};
 $('status-sweep').onclick=async()=>{
   const b=$('status-sweep');
   if(b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='CONFIRM sweep?';setTimeout(()=>{b.dataset.armed='0';b.textContent='status sweep'},3000);return}
@@ -2555,6 +2603,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, api_handplay())
         elif parsed.path == "/api/warnings":
             self.reply(200, api_warnings())
+        elif parsed.path == "/api/sweep":
+            self.reply(200, api_sweep())
         elif parsed.path == "/api/doctor":
             self.reply(200, api_doctor())
         elif parsed.path == "/api/review":

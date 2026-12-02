@@ -249,7 +249,13 @@ def send_command(bot, cmd, nowait=False):
         return False, ("bot %r is not in the allowlist (guild/bot-account "
                        "roster) - refusing" % bot)
     line = order_line(bot, cmd)
-    if line.startswith("."):
+    # GM lines AND the master session's own '/'-lines (channel commands,
+    # /logout) write IMMEDIATELY, never through the whisper queue: they
+    # carry no bot-reply binding, and a queued /logout behind a stale
+    # master pending gets sweep-flushed and never lands (live 2026-12-02:
+    # '/logout isn't working, he's still logged in')
+    if line.startswith(".") or (line.startswith("/")
+                                 and bot.lower() == MASTER.lower()):
         ok, err = _fifo_write_paced(line)
         if not ok:
             return False, err
