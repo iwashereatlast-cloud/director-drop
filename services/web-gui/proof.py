@@ -1220,6 +1220,22 @@ def main():
                    and "gnolls" in (names.get("Gau", {}).get("detail") or "")),
               json.dumps(rs2)[:240])
 
+        # the status op fast-fails on a busy bot (live 2026-12-02: 'what
+        # are you doing takes forever to fire'): hold Ayla's slot with a
+        # raw whisper, then the status ask must bounce in well under the
+        # fixture QUEUE_TIMEOUT (6s), not queue behind the pending
+        http("POST", base + "/api/mission",
+             {"op": "raw", "raw": "who", "bot": "Ayla"})
+        t0 = time.time()
+        st, rs3, _ = http("POST", base + "/api/mission",
+                          {"bot": "Ayla", "op": "status"})
+        took = time.time() - t0
+        http("POST", base + "/api/abort")
+        check("the status op fast-fails on a busy bot (no queue wait)",
+              took < 4 and rs3.get("ok") is False,
+              "took %.1fs (queue timeout is 6s): %s"
+              % (took, json.dumps(rs3)[:160]))
+
         # --- 6d3. the farmzone gate + the locationless vendor -----------
         stop3 = {"v": False}
         th3 = threading.Thread(target=status_feeder_thread,

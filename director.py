@@ -1188,27 +1188,31 @@ def _bot_ask(bot, question, want, wait=None):
     return None
 
 
-def ask_bot(bot, question, wait=5):
+def ask_bot(bot, question, wait=5, nowait=False):
     """Public readback seam (the web-gui 'status' op): send a query whisper
     and return the bot's reply text, or None if it never answers. See
     _watch_reply for why the answer is content-matched. Mission-internal:
     bypasses validate() by design - it is a READ, never a command (the
     'rpg status is read-only' doctrine forbids SENDING it as an order;
-    reading via it is exactly its purpose per the owner note)."""
+    reading via it is exactly its purpose per the owner note).
+    nowait=True (the GUI passes it): a bot with a live pending answers
+    instantly as no-answer instead of queueing the ask behind it."""
     if not re.fullmatch(r"[A-Za-z]+", str(bot or "")):
         return None
     try:
-        send_order(bot, question)
+        send_order(bot, question, nowait=nowait)
     except Exception:
         return None
     return _watch_reply(bot, wait)
 
 
-def ask_all_bots(names, question, wait=8):
+def ask_all_bots(names, question, wait=8, nowait=False):
     """The fleet readback (the web-gui status sweep): send the question to
-    every name (paced - same-bot commands need seconds between them, and
-    even different bots share the FIFO), then collect each bot's reply
-    from the event stream. Returns {name: reply or None}."""
+    every name (paced - the FIFO serializes writes at PACE and the per-bot
+    queue serializes same-bot sends, so the inter-send gap is small), then
+    collect each bot's reply from the event stream. Returns
+    {name: reply or None}. nowait=True (the GUI passes it): busy bots are
+    skipped instantly instead of queueing QUEUE_TIMEOUT each."""
     try:
         evs = tunnel("get_recent_events", limit=1)["events"]
         newest = int(evs[0]["id"]) if evs else 0
@@ -1217,12 +1221,13 @@ def ask_all_bots(names, question, wait=8):
     todo = set(names)
     for n in sorted(todo):
         try:
-            send_order(n, question)
+            send_order(n, question, nowait=nowait)
         except Exception as e:
             print("director: ask_all_bots send failed for %s: %s"
                   % (n, e), flush=True)
             todo.discard(n)
-        time.sleep(1.2)
+        time.sleep(0.3)   # the FIFO paces at ~7/s; the per-bot queue
+                          # handles same-bot serialization
     answers = {n: None for n in names}
     for _ in range(wait):
         time.sleep(2)
@@ -2169,9 +2174,12 @@ def validate(order, bots):
     return None
 
 
-def send_order(bot, cmd):
+def send_order(bot, cmd, nowait=False):
     """The ONE send path: chat-tunnel send_command (paced, correlated, allowed
     roster only). Returns the tunnel's result; raises on refusal.
+    nowait=True = fast-fail (instant busy refusal instead of queueing up
+    to QUEUE_TIMEOUT) - for the operator's rapid-fire/read paths only;
+    mission legs keep the default (their confirm legitimately waits).
     Boat/carriage orders ride the raw-dot passthrough as a GM '.tele name';
     the audit trail records them as what they ARE (a boat/zeppelin leg or a
     carriage), never as a generic send."""
@@ -2190,7 +2198,7 @@ def send_order(bot, cmd):
         cmd = cmd.replace("|", ";")   # WoW escape char - same garble as say()
     res = tunnel("send_command", bot=bot,
                 cmd=(cmd if order_line(bot, cmd).startswith("/w")
-                     else order_line(bot, cmd)))
+                     else order_line(bot, cmd)), nowait=nowait)
     _audit(mark, res["line"])
     return res
 

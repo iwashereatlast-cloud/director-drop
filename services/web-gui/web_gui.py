@@ -1250,14 +1250,17 @@ def api_mission(bot, op, dest, payload=None):
         # the readback op (operator ask: 'a function that does rpg status
         # so i can see what the bots are doing'): one toon, or the whole
         # flag-online census. A READ via the read-only command - never an
-        # order; ask_bot bypasses validate() by design. Defensive: an ask
-        # failure must answer the request, never kill the handler.
+        # order; ask_bot bypasses validate() by design. nowait: a bot with
+        # a live pending answers instantly as no-answer instead of holding
+        # the request for the queue timeout (live 2026-12-02: 'what are
+        # you doing takes forever to fire'). Defensive: an ask failure
+        # must answer the request, never kill the handler.
         try:
             if bot == "ALL":
                 cen = db_call("get_online_census", {"account_like": CENSUS})
                 names = [r[0] for r in (cen.get("rows") or [])
                          if str(r[6]) == "1"]
-                got = d.ask_all_bots(names, "rpg status")
+                got = d.ask_all_bots(names, "rpg status", nowait=True)
                 answers = [{"bot": n,
                             "status": "answered" if got.get(n) else "no answer",
                             "detail": got.get(n) or ""} for n in names]
@@ -1269,7 +1272,7 @@ def api_mission(bot, op, dest, payload=None):
                         "result": answers[0] if answers else
                         {"status": "failed",
                          "detail": "no online census toons"}}
-            a = d.ask_bot(bot, "rpg status")
+            a = d.ask_bot(bot, "rpg status", nowait=True)
         except Exception as e:
             _audit("mission", "%s status -> ASK CRASHED: %s" % (bot, e))
             return {"ok": False, "queried_at": _now(),
