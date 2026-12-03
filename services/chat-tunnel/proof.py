@@ -246,36 +246,45 @@ def s_perbot_queue(t):
           "the queued command's reply text mismatched")
 
 
-def s_perbot_ttm_release(t):
-    # 2. the WINDOW sweep of an unanswered head FLUSHES the backlog in one
-    # move (queued items marked 'timeout') - one unresponsive bot does not
-    # burn WINDOW x queue-depth.
-    t.send("Gau", "who")
+def s_perbot_ttm_pump(t):
+    # 2. the WINDOW sweep of an unanswered head FREES THE SLOT and the drainer
+    # PUMPS the backlog (live 2026-12-03: a swept head used to flush the
+    # whole queue, deleting real commands from slow-but-alive bots - 25% of
+    # sends swept at WINDOW=15s on serverpc). The late reply then binds to
+    # the pumped command - the one actually still pending.
+    cid1 = t.send("Gau", "who")
     r2 = t.call("send_command", {"bot": "Gau", "cmd": "wts"})
     cid2 = r2["result"]["correlation_id"]
-    t.wait_for(lambda: t.get_reply(cid2)["sent"].get("status") == "timeout",
-               WINDOW + 6, "the backlog flush after the head's sweep")
-    st = t.get_reply(cid2)["sent"]["status"]
-    check(st == "timeout",
-          "queued backlog must be flushed on the head's sweep, saw %r" % st)
+    t.wait_for(lambda: t.get_reply(cid2)["sent"].get("status") == "pending",
+               WINDOW + 6, "the drainer pumping the backlog after the head's sweep")
+    check(t.get_reply(cid1)["sent"]["status"] == "timeout",
+          "the swept head must be 'timeout': %r" % (t.get_reply(cid1),))
+    t.reply("Gau", "late answer")
+    t.sync("late answer")
+    r2r = t.wait_for(lambda: t.get_reply(cid2)["reply"], 5,
+                     "the late reply binding the pumped command")
+    check(r2r["matched_correlation_id"] == cid2,
+          "the late reply must bind the still-pending pumped command: %r"
+          % (r2r,))
 
 
 def s_perbot_starvation(t):
-    # 3. the PR #160 starvation trap under queue semantics: the keeper's
-    # leftover pending + the vendor leg - the leftover sweeps at WINDOW,
-    # the sell command is FLUSHED (never sent), and a late sell reply
-    # binds to NOTHING (no steal, no starvation).
+    # 3. the PR #160 starvation trap under pump semantics: the keeper's
+    # leftover pending sweeps at WINDOW, the vendor leg is PUMPED (actually
+    # sent), and its late reply binds to THE VENDOR LEG - the command that
+    # really triggered it - instead of being flushed away and lost.
     t.send("Ayla", "nc +new rpg,-follow")     # the keeper's leftover
     r = t.call("send_command", {"bot": "Ayla", "cmd": "s vendor"})
     cid = r["result"]["correlation_id"]
-    t.wait_for(lambda: t.get_reply(cid)["sent"].get("status") == "timeout",
-               WINDOW + 6, "the flushed vendor leg after the sweep")
+    t.wait_for(lambda: t.get_reply(cid)["sent"].get("status") == "pending",
+               WINDOW + 6, "the vendor leg pumped after the leftover's sweep")
     t.reply("Ayla", "sold 12 items")
     t.sync("sold 12 items")
-    r2 = t.get_reply(cid)
-    check(r2["reply"] is None,
-          "a flushed (never-sent) command must never capture a reply: %r"
-          % (r2,))
+    r2 = t.wait_for(lambda: t.get_reply(cid)["reply"], 5,
+                    "the vendor leg's reply")
+    check(r2["matched_correlation_id"] == cid,
+          "the late sell reply must bind the vendor leg that was actually "
+          "sent: %r" % (r2,))
 
 
 def s_perbot_parallel(t):
@@ -652,10 +661,10 @@ SCENARIOS = [
     ("inspect - [System] replies correlate, channels never cross-steal", s_inspect),
     ("perbot-queue - a queued same-bot send pumps after the reply, binds "
      "its own reply, no bind-steal", s_perbot_queue),
-    ("perbot-ttm - the WINDOW sweep of the head FLUSHES the backlog",
-     s_perbot_ttm_release),
-    ("perbot-starvation - the #160 trap under queue semantics: flushed leg "
-     "never captures a reply", s_perbot_starvation),
+    ("perbot-ttm - the WINDOW sweep of the head frees the slot and the "
+     "backlog is PUMPED (slow-bot safe)", s_perbot_ttm_pump),
+    ("perbot-starvation - the #160 trap under pump semantics: the vendor leg "
+     "is pumped and its late reply binds it", s_perbot_starvation),
     ("perbot-parallel - one bot's held slot never delays another bot",
      s_perbot_parallel),
     ("broadcast - fleet send with all slots held returns in ~N x PACE, "

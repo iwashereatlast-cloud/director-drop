@@ -226,6 +226,17 @@ def _set_status(cid, status):
                      " AND direction='sent'", (status, cid))
 
 
+def _set_pending(cid):
+    """Mark a queued command as written NOW. The reply window must measure
+    from the actual FIFO write, not from queue time (live bug found by the
+    pump-on-sweep proof: a command queued for a full WINDOW behind a slow
+    head inherited its queue-time ts and was swept ~0ms after being pumped)."""
+    with closing(db()) as conn, conn:
+        conn.execute("UPDATE events SET status='pending', ts=?"
+                     " WHERE correlation_id=? AND direction='sent'",
+                     (now(), cid))
+
+
 def send_command(bot, cmd, nowait=False):
     """NON-BLOCKING send (2026-12-02 queue+drainer redesign): validate,
     append to the bot's outbound queue, log a 'queued' event, return
@@ -287,37 +298,19 @@ def _drainer_loop():
     """The pump: each tick, for every bot with a non-empty queue and a FREE
     pending slot, write the head command (paced) and mark it pending. The
     slot frees when its reply binds or the WINDOW sweep times it out, so
-    command N+1 fires only after command N's reply or sweep - sequencing
-    with PERBOT_PENDING=1 intact by construction. If the head's pending was
-    SWEPT (the bot is unresponsive), flush the whole backlog in one move
-    instead of paying WINDOW per queued item."""
-    flushed = {}    # bot-lower -> cid whose timeout sweep was already flushed
+    command N+1 fires after command N's reply or sweep - sequencing with
+    PERBOT_PENDING=1 intact by construction. A swept head does NOT drop the
+    backlog (live 2026-12-03: 25% of sends swept at WINDOW=15s while the bots
+    were alive but slow - flushing then deleted real queued commands and
+    turned their late replies into unmatched noise): the freed slot simply
+    pumps the next queued command. A dead bot's backlog therefore drains at
+    one item per WINDOW; the operator abort still clears it in one move."""
     while True:
         try:
             with _QUEUES_LOCK:
                 bots = [b for b, q in _QUEUES.items() if q]
             for b in bots:
                 if _pending_count(b) >= PERBOT_PENDING:
-                    continue
-                with closing(db()) as conn:
-                    last = conn.execute(
-                        "SELECT correlation_id, status FROM events"
-                        " WHERE direction='sent'"
-                        " AND target=? COLLATE NOCASE"
-                        " ORDER BY id DESC LIMIT 1", (b,)).fetchone()
-                if last and last["status"] == "timeout" \
-                        and flushed.get(b) != last["correlation_id"]:
-                    flushed[b] = last["correlation_id"]
-                    with _QUEUES_LOCK:
-                        q = _QUEUES.get(b)
-                        items = list(q) if q else []
-                        if q:
-                            q.clear()
-                    for it in items:
-                        _set_status(it["cid"], "timeout")
-                    STATS["queue_flushes"] = STATS.get("queue_flushes", 0) + 1
-                    STATS["queue_flushed"] = STATS.get("queue_flushed", 0) \
-                        + len(items)
                     continue
                 with _QUEUES_LOCK:
                     q = _QUEUES.get(b)
@@ -329,7 +322,7 @@ def _drainer_loop():
                     _set_status(item["cid"], "failed")
                     STATS["sends_failed"] += 1
                     continue
-                _set_status(item["cid"], "pending")
+                _set_pending(item["cid"])
                 with NEW_EVENT:
                     NEW_EVENT.notify_all()
         except Exception:
