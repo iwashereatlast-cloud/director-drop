@@ -1806,6 +1806,12 @@ async function jpost(u,b){
 const CLASSES={1:'Warrior',2:'Paladin',3:'Hunter',4:'Rogue',5:'Priest',6:'Death Knight',7:'Shaman',8:'Mage',9:'Warlock',10:'Monk',11:'Druid'};
 
 let overview=null, selToon=null, selDest=null;
+let overviewSeq=0;   // loadOverview runs on timers AND on every button
+                     // click - without a sequence guard an OLDER response
+                     // can land after a newer one and stomp `overview`,
+                     // rendering stale truth (live 2026-12-02: bringing one
+                     // toon online made another show offline until the next
+                     // poll) - only the newest response may be applied
 const MVERBS={farm:'farming in',travel:'travelling to',walk:'marching to',vendor:'selling in'};
 function xphr(name){const p=((overview.progress||{}).rows)||[];
   for(const r of p){if(r[0]===name)return r[7]}return null}
@@ -1858,7 +1864,9 @@ SORT_COLS.forEach((c)=>{
 });
 
 async function loadOverview(){
+  const my=++overviewSeq;
   let o; try{ o=await jget('/api/overview') }catch(e){ return }
+  if(my!==overviewSeq) return;   // a newer overview already landed
   overview=o;
   const t=o.tunnel||{}, d=o.census||{};
   chip('tunnel', t.ok===true, 'chat-tunnel '+(t.ok?'up':'down'));

@@ -461,6 +461,11 @@ def main():
               "full>=0.8" in sjs and "full>=0.6" in sjs
               and "b.used/b.cap" in sjs,
               "the thresholds must be ratio-based, not free-slot counts")
+        check("loadOverview has a response sequence guard (an older overview "
+              "response must never stomp a newer one - live bug: acting on "
+              "one toon made another show stale offline)",
+              "overviewSeq" in sjs and "my!==overviewSeq" in sjs,
+              "the seq guard must gate the overview assignment")
 
         # --- 2. overview: census + leo row + leo group + session ---------
         st, o, _ = http("GET", base + "/api/overview")
