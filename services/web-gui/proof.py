@@ -461,6 +461,11 @@ def main():
               "full>=0.8" in sjs and "full>=0.6" in sjs
               and "b.used/b.cap" in sjs,
               "the thresholds must be ratio-based, not free-slot counts")
+        check("loadOverview has a response sequence guard (an older overview "
+              "response must never stomp a newer one - live bug: acting on "
+              "one toon made another show stale offline)",
+              "overviewSeq" in sjs and "my!==overviewSeq" in sjs,
+              "the seq guard must gate the overview assignment")
 
         # --- 2. overview: census + leo row + leo group + session ---------
         st, o, _ = http("GET", base + "/api/overview")
@@ -1147,6 +1152,30 @@ def main():
                 break
         check("all-offline logs Leo back IN after a few seconds (audited)",
               relogin, "no re-login audit entry within 12s")
+
+        # --- the DB SWEEP (live 2026-12-02: logged-out bots still show
+        # online for minutes - the A5 flag lag; a sweep fires one live
+        # probe cycle over the census NOW) ---
+        st, ev, _ = http("GET", base + "/api/events?after_id=0&limit=1000")
+        n_probes_before = sum(1 for x in (ev.get("result") or {}).get("events", [])
+                              if x.get("direction") == "sent"
+                              and x.get("command") == "inspect position")
+        st, sw, _ = http("GET", base + "/api/sweep")
+        swept = False
+        for _ in range(20):
+            time.sleep(0.5)
+            st, ev, _ = http("GET", base + "/api/events?after_id=0&limit=1000")
+            n_probes_after = sum(1 for x in (ev.get("result") or {}).get("events", [])
+                                 if x.get("direction") == "sent"
+                                 and x.get("command") == "inspect position")
+            if n_probes_after > n_probes_before:
+                swept = True
+                break
+        check("the db sweep answers ok and fires an immediate probe cycle",
+              st == 200 and sw.get("ok") is True and sw.get("toons", 0) >= 4
+              and swept,
+              "toons=%s probes %d -> %d"
+              % (sw.get("toons"), n_probes_before, n_probes_after))
         http("POST", base + "/api/abort")
 
         # a fleet whisper broadcast must NOT queue-wait behind held slots
