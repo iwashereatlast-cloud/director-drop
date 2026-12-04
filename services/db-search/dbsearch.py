@@ -555,6 +555,32 @@ CATALOG = {
     "fill": lambda p: {"mat": _p("get_mat_spawns", p, "mat", pattern=GUILD_RE)},
   },
 
+  "get_grind_spot": {
+    # grind-pool leveling (operator 2026-12-04: bots stood still in town
+    # because zone names never resolve to game_tele points). Densest
+    # non-elite spawn cluster in a zone whose mob levels overlap the band,
+    # returned as a centroid usable in 'go <x>;<y>' (A32 same-continent move)
+    "sql": ("SELECT CAST(AVG(c.position_x) AS TEXT) AS x, "
+            "CAST(AVG(c.position_y) AS TEXT) AS y, "
+            "CAST(c.map AS TEXT) AS map, COUNT(*) AS mobs "
+            "FROM acore_world.creature c "
+            "JOIN acore_world.creature_template ct ON ct.entry = c.id "
+            "WHERE c.zoneId = {zoneId} AND ct.\"rank\" = 0 "
+            "AND ct.minlevel <= {maxlevel} AND ct.maxlevel >= {minlevel} "
+            "GROUP BY ROUND(c.position_x / 100.0), ROUND(c.position_y / 100.0), c.map "
+            "ORDER BY mobs DESC, c.map LIMIT 1"),
+    "params": {"zoneId": "required - zone id (see data/leveling-guide.json)",
+               "minlevel": "required - band min level",
+               "maxlevel": "required - band max level"},
+    "timeout": 10,
+    "can": "the densest non-elite, in-band spawn cluster centroid in a zone - a 'go x;y' grind destination",
+    "cannot": "live mob presence (spawn table, not the live world); elite mobs (rank filter); cross-continent moves (use 'go x;y' only same-continent, A32)",
+    "caveat": "static spawn data; 100-yard grid cells are a density proxy - the centroid may sit a few yards off the true densest point.",
+    "fill": lambda p: {"zoneId": _p("get_grind_spot", p, "zoneId", pattern=NUM_RE),
+                       "minlevel": _p("get_grind_spot", p, "minlevel", pattern=NUM_RE),
+                       "maxlevel": _p("get_grind_spot", p, "maxlevel", pattern=NUM_RE)},
+  },
+
   "get_guild_members": {
     "sql": ("SELECT c.name, g_r.rname AS `rank`, c.level, c.class, c.online "
             "FROM acore_characters.guild g "

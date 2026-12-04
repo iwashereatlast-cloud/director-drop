@@ -664,6 +664,20 @@ def main():
               json.dumps(lv2)[:160])
         st, lv3, _ = http("POST", base + "/api/mission",
                           {"bot": "Cecil", "op": "rpg", "dest": "wotlk"})
+        # the zone pick is random and no fixture toon is low enough level
+        # to land in Elwynn (zone 12, the only zone with fixture spawns),
+        # so pin the wiring structurally + the branch: the op must query
+        # get_grind_spot and send 'go x;y' when it resolves (the strong
+        # spot-query pin lives in the db-search harness)
+        src = open(os.path.join(REPO, "services", "web-gui", "web_gui.py")).read()
+        check("rpg op queries get_grind_spot and sends 'go x;y' to the "
+              "densest in-band cluster (zone names have no game_tele point "
+              "- live 2026-12-04: bots stood still in town)",
+              'db_call("get_grind_spot"' in src and '"go %s;%s"' in src,
+              "the grind-spot wiring must be in the op")
+        check("rpg plan carries results (go/travel/fallback)",
+              isinstance(lv, dict) and bool(lv.get("results")),
+              json.dumps(lv)[:160])
         check("rpg refuses an offline bot (Tier 1)",
               lv3.get("ok") is False
               and (lv3.get("error") or {}).get("code") == "refused",

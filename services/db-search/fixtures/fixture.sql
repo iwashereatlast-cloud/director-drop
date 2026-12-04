@@ -234,20 +234,33 @@ INSERT INTO acore_world.game_tele VALUES
 -- 2 = Horde. A Horde FM also camps near Goldshire (fixture fiction): the
 -- faction gate keeps it out of every alliance query, and 'any' returns both.
 CREATE TABLE acore_world.creature_template (
-  entry INTEGER PRIMARY KEY, name TEXT, npcflag INTEGER, faction INTEGER);
+  entry INTEGER PRIMARY KEY, name TEXT, npcflag INTEGER, faction INTEGER,
+  minlevel INTEGER DEFAULT 1, maxlevel INTEGER DEFAULT 1, "rank" INTEGER DEFAULT 0);
 INSERT INTO acore_world.creature_template VALUES
-  (352, 'Fargas the FM', 8192, 1),
-  (353, 'Booty Bay FM', 8192, 1),
-  (354, 'Innkeeper', 65536, 1),
-  (355, 'Horde FM', 8192, 2);
+  (352, 'Fargas the FM', 8192, 1, 60, 60, 3),
+  (353, 'Booty Bay FM', 8192, 1, 60, 60, 3),
+  (354, 'Innkeeper', 65536, 1, 60, 60, 0),
+  (355, 'Horde FM', 8192, 2, 60, 60, 3),
+  (3501, 'Kobold Miner', 0, 1, 1, 6, 0),
+  (3502, 'Forest Stalker', 0, 1, 5, 12, 0),
+  (3503, 'Murloc', 0, 1, 10, 18, 0);
 CREATE TABLE acore_world.creature (
   guid INTEGER PRIMARY KEY, id INTEGER, map INTEGER,
-  position_x REAL, position_y REAL, position_z REAL);
+  position_x REAL, position_y REAL, position_z REAL, zoneId INTEGER DEFAULT 0);
 INSERT INTO acore_world.creature VALUES
-  (1, 352, 0, -9500.0, 60.0, 56.0),
-  (2, 353, 0, -14400.0, 500.0, 20.0),
-  (3, 354, 0, -9460.0, 90.0, 56.0),
-  (4, 355, 0, -9800.0, 60.0, 56.0);
+  (1, 352, 0, -9500.0, 60.0, 56.0, 12),
+  (2, 353, 0, -14400.0, 500.0, 20.0, 33),
+  (3, 354, 0, -9460.0, 90.0, 56.0, 12),
+  (4, 355, 0, -9800.0, 60.0, 56.0, 12),
+  -- a dense kobold cluster near Fargodeep (Elwynn, zone 12) ...
+  (10, 3501, 0, -11300.0, -1200.0, 90.0, 12),
+  (11, 3501, 0, -11310.0, -1210.0, 90.0, 12),
+  (12, 3501, 0, -11320.0, -1190.0, 90.0, 12),
+  (13, 3501, 0, -11290.0, -1205.0, 90.0, 12),
+  (14, 3501, 0, -11305.0, -1195.0, 90.0, 12),
+  -- ... and a sparser pair of stalkers south of Goldshire
+  (20, 3502, 0, -9600.0, -200.0, 40.0, 12),
+  (21, 3502, 0, -9610.0, -210.0, 40.0, 12);
 
 -- the worldserver heartbeat (the web-gui's world liveness chip; static
 -- timestamps = the verdict computes 'silent' at runtime by design)

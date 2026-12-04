@@ -1554,15 +1554,29 @@ def _op_rpg(bot, dest, d):
         return {"ok": False, "queried_at": _now(),
                 "error": {"code": "bad_request", "message": err}}
     results = []
-    tele = db_call("get_game_tele", {"name": plan["zone"]})
-    if tele.get("ok") and tele.get("rows"):
-        r = d.submit_orders([{"bot": bot, "cmd": "travel %s" % plan["zone"]}],
+    # go straight to the densest in-band spawn cluster in the zone (go x;y,
+    # A32 same-continent) - zone names never resolve to game_tele points,
+    # which is why bots stood still in town before (live 2026-12-04)
+    spot = db_call("get_grind_spot", {"zoneId": plan["zoneId"],
+                                      "minlevel": plan["band_min"],
+                                      "maxlevel": plan["band_max"]})
+    if spot.get("ok") and spot.get("rows"):
+        x, y, m, mobs = spot["rows"][0][0], spot["rows"][0][1], \
+            spot["rows"][0][2], spot["rows"][0][3]
+        r = d.submit_orders([{"bot": bot, "cmd": "go %s;%s" % (x, y)}],
                             master=LEO, trusted=_trusted_live(), nowait=True)
         results.extend(r)
+        plan["grind_spot"] = {"x": x, "y": y, "map": m, "mobs": mobs}
     else:
-        results.append({"bot": bot, "cmd": "travel %s" % plan["zone"],
-                        "status": "no tele point - walk/rpg to the zone",
-                        "detail": plan["zone"]})
+        tele = db_call("get_game_tele", {"name": plan["zone"]})
+        if tele.get("ok") and tele.get("rows"):
+            r = d.submit_orders([{"bot": bot, "cmd": "travel %s" % plan["zone"]}],
+                                master=LEO, trusted=_trusted_live(), nowait=True)
+            results.extend(r)
+        else:
+            results.append({"bot": bot, "cmd": "travel %s" % plan["zone"],
+                            "status": "no tele point - walk/rpg to the zone",
+                            "detail": plan["zone"]})
     st = _op_state(bot, "rpg", d)      # nc -new rpg (kill new rpg) + mod 'grind'
     _audit("mission", "%s rpg[%s] -> band %s, zone %s (lvl %d)"
            % (bot, track, plan["band"], plan["zone"], plan["level"]))
