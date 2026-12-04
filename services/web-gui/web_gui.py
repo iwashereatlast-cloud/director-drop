@@ -191,10 +191,12 @@ PRESET_MARKERS = {
 
 STATE_PRESETS = {
     # operator 2026-12-04: the standalone grind/quest/leveling presets are
-    # GONE (unused) - the grind-pool leveler is the 'rpg' preset below, and
-    # it DISABLES the new rpg engine first ('nc -new rpg' - new rpg slows
-    # leveling massively), then sends the mod's own 'grind' whisper
-    "rpg": ("nc -new rpg", "grind"),
+    # GONE (unused) - the grind-pool leveler is the 'rpg' preset below.
+    # operator 2026-12-04 (later): new rpg is RE-ENABLED for grinding - the
+    # owner set RpgStatusProbWeight GoGrind=35/DoQuest=65/GoCamp=10 (rest 0),
+    # so the new rpg engine drives grind/quest itself; the mod's own
+    # 'grind' whisper follows as the old-engine leg
+    "rpg": ("nc +new rpg", "grind"),
     # operator PROVEN sequence (live 2026-11-24, executed by hand from
     # Golbez in Westfall: 'nc +new rpg,-follow' then 'rpg do gather' =
     # she gathered the zone on her mount): engine ON, follow off, then

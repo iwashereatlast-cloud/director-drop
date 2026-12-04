@@ -696,10 +696,10 @@ def main():
                          daemon=True).start()
         st, sgr, _ = http("POST", base + "/api/mission",
                           {"bot": "Ayla", "op": "state", "dest": "rpg"})
-        check("state rpg DISABLES new rpg first, then sends the mod's own "
-              "grind (operator 2026-12-04: new rpg slows leveling massively)",
+        check("state rpg RE-ENABLES new rpg (weights GoGrind=35/DoQuest=65), "
+              "then sends the mod's own grind (operator 2026-12-04)",
               sgr.get("ok") is True and len(sgr.get("results", [])) == 2
-              and sgr["results"][0].get("cmd") == "nc -new rpg"
+              and sgr["results"][0].get("cmd") == "nc +new rpg"
               and sgr["results"][1].get("cmd") == "grind",
               json.dumps(sgr)[:260])
         http("POST", base + "/api/abort")   # clear the fast op's pending
