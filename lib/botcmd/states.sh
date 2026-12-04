@@ -8,7 +8,7 @@ states_presets() {
   cat <<'EOF'
 Built-in presets (conf value = the preset word):
   rpg      nc +new rpg ; grind   (grind-pool leveling: new rpg ON - weights GoGrind=35/DoQuest=65 - plus the mod's own grind whisper; operator 2026-12-04)
-  gather   nc +new rpg,-grind,-quest,-follow,+gather ; rpg do gather (the wiki workflow 2026-11-23: the launcher is separate - strategies alone idle the bot; read back with 'rpg status'; needs Herbalism/Mining + a pick for miners)
+  gather   nc +new rpg,-grind,-follow,+gather ; rpg do gather   (operator 2026-12-04)
            strategy no-ops on bots without Herbalism/Mining, so it is safe fleet-wide)
   follow   nc +follow                 (follow-duty: cling to master; NOTE "+new +follow" is a silent no-op - strategies split on ',' only)
   idle     nc -new rpg,-grind,-quest,-gather,-follow ; rpg status idle   (stand down)
@@ -59,7 +59,8 @@ EOF
 state_expand() {  # $1 = conf value
   case "$1" in
     rpg)    printf '%s\n' 'nc +new rpg' 'grind' ;;
-    gather) printf '%s\n' 'nc +new rpg,+gather,-grind,-quest,-follow' 'rpg status do gather' ;;
+    leveling) printf '%s\n' 'nc +new rpg,+grind,-follow,-gather' ;;
+    gather) printf '%s\n' 'nc +new rpg,-grind,-follow,+gather' 'rpg do gather' ;;
     follow) printf '%s\n' 'nc +follow' ;;
     idle)   printf '%s\n' 'nc -new rpg,-grind,-quest,-gather,-follow' 'rpg status idle' ;;
     *)      printf '%s\n' "$1" | sed 's/ *;; */\n/g' ;;
@@ -73,10 +74,9 @@ _preset_wants_nots() {  # $1 = preset word; prints "wants|nots"; rc 1 = not a pr
   # NOTE: separator is '|' not TAB - under 'IFS=$'\t' read' consecutive tabs
   # collapse (tab is IFS whitespace), which would swap empty fields (idle preset).
   case "$1" in
-    grind)  printf 'new rpg,grind|quest,gather,follow\n' ;;
-    quest)  printf 'new rpg,quest|grind,gather,follow\n' ;;
+    rpg)    printf 'new rpg,grind|quest,gather,follow\n' ;;
+    leveling) printf 'new rpg,grind|quest,gather,follow\n' ;;
     gather) printf 'new rpg,gather|grind,quest,follow\n' ;;
-    leveling) printf 'new rpg,quest,grind,gather|follow\n' ;;
     follow) printf 'follow|\n' ;;
     idle)   printf '|new rpg,grind,quest,gather,follow\n' ;;
     *) return 1 ;;
