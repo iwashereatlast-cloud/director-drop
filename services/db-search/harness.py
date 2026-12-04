@@ -191,6 +191,19 @@ def main():
         r = handle(adapter, {"tool": "get_bag_space", "params": {"toon": "Ayla"}})
         check("bag space: capacity 24 (16+8 pouch), used 4 (3 backpack + 1 inside the pouch), free 20",
               r.get("ok") and r["rows"] == [["24", "4", "20"]], r)
+        r = handle(adapter, {"tool": "get_grind_spot",
+                             "params": {"zoneId": "12", "minlevel": "1",
+                                        "maxlevel": "6"}})
+        check("grind spot: densest in-band cluster in Elwynn is the "
+              "Fargodeep kobold pack (5 mobs, not the 2 stalkers)",
+              r.get("ok") and r["rows"] and r["rows"][0][3] == "5"
+              and abs(float(r["rows"][0][0]) - (-11304.0)) < 30
+              and abs(float(r["rows"][0][1]) - (-1202.0)) < 30, r)
+        r = handle(adapter, {"tool": "get_grind_spot",
+                             "params": {"zoneId": "12", "minlevel": "30",
+                                        "maxlevel": "36"}})
+        check("grind spot: no in-band mobs -> empty (band filter works)",
+              r.get("ok") and r["rows"] == [], r)
         r = handle(adapter, {"tool": "get_wallets", "params": {"account": "i_was_here"}})
         check("wallets envelope", envelope_ok(r, "get_wallets"))
         check("wallets: richest first (Golbez 80000)",
