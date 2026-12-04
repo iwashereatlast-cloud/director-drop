@@ -670,11 +670,15 @@ def main():
         # get_grind_spot and send 'go x;y' when it resolves (the strong
         # spot-query pin lives in the db-search harness)
         src = open(os.path.join(REPO, "services", "web-gui", "web_gui.py")).read()
-        check("rpg op queries get_grind_spot and sends 'go x;y' to the "
-              "densest in-band cluster (zone names have no game_tele point "
-              "- live 2026-12-04: bots stood still in town)",
-              'db_call("get_grind_spot"' in src and '"go %s;%s"' in src,
-              "the grind-spot wiring must be in the op")
+        check("rpg op sends '.tele name <bot> <quest hub>' from the guide "
+              "(NOT go x;y - centroids dropped bots 70ft in the air; hubs are "
+              "game_tele points, live 2026-12-04)",
+              '".tele name %s %s"' in src and 'plan.get("hub")' in src,
+              "the tele-to-hub wiring must be in the op")
+        check("rpg plan carries the hub (band level override, e.g. STV "
+              "sub-35 -> Rebel Camp)",
+              isinstance(lv, dict) and bool(lv.get("plan", {}).get("hub")),
+              json.dumps((lv.get("plan") or {}))[:160])
         check("rpg plan carries results (go/travel/fallback)",
               isinstance(lv, dict) and bool(lv.get("results")),
               json.dumps(lv)[:160])

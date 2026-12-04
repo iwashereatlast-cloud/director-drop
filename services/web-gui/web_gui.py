@@ -1542,7 +1542,15 @@ def _leveling_plan(bot, track, d):
     # the first zone) - spreads the fleet so bots are not all fighting for
     # the same kills in one zone (e.g. not everyone in Redridge at 22)
     zone = random.choice(zones)
+    # quest-hub tele point: band-level override by level wins (e.g. STV
+    # sub-35 -> Rebel Camp, 40 -> Booty Bay), else the zone's hub
+    hub = zone.get("hub")
+    for ov in band.get("hub_overrides", {}).get(zone["zone"], []):
+        if level <= ov.get("max", 10**9):
+            hub = ov["hub"]
+            break
     return {"track": track, "level": level, "faction": faction,
+            "hub": hub,
             "band": band_name, "band_min": band["min"], "band_max": band["max"],
             "zone": zone["zone"], "zoneId": zone["zoneId"],
             "hotspots": zone.get("hotspots", []),
@@ -1568,28 +1576,33 @@ def _op_rpg(bot, dest, d):
         return {"ok": False, "queried_at": _now(),
                 "error": {"code": "bad_request", "message": err}}
     results = []
-    # go straight to the densest in-band spawn cluster in the zone (go x;y,
-    # A32 same-continent) - zone names never resolve to game_tele points,
-    # which is why bots stood still in town before (live 2026-12-04)
-    spot = db_call("get_grind_spot", {"zoneId": plan["zoneId"],
-                                      "minlevel": plan["band_min"],
-                                      "maxlevel": plan["band_max"]})
-    if spot.get("ok") and spot.get("rows"):
-        x, y, m, mobs = spot["rows"][0][0], spot["rows"][0][1], \
-            spot["rows"][0][2], spot["rows"][0][3]
-        r = d.submit_orders([{"bot": bot, "cmd": "go %s;%s" % (x, y)}],
-                            master=LEO, trusted=_trusted_live(), nowait=True)
-        results.extend(r)
-        plan["grind_spot"] = {"x": x, "y": y, "map": m, "mobs": mobs}
+    # operator 2026-12-04: .tele name <bot> <quest hub> - NOT go x;y to a
+    # spawn centroid (that dropped bots 70ft in the air). The hub comes
+    # from the guide (band level override wins, e.g. STV sub-35 -> Rebel
+    # Camp). GM line sent directly from Leo's session, audited.
+    if plan.get("hub"):
+        line = ".tele name %s %s" % (bot, plan["hub"])
+        r = tunnel_call("send_command", {"bot": LEO, "cmd": line,
+                                         "nowait": True})
+        _audit("mission", "%s rpg -> .tele name %s %s (%s)"
+               % (bot, bot, plan["hub"], plan["zone"]))
+        results.append({"bot": bot, "cmd": line,
+                        "status": "sent" if r.get("ok") else "failed",
+                        "detail": plan["hub"]})
+        plan["hub"] = plan["hub"]
     else:
-        tele = db_call("get_game_tele", {"name": plan["zone"]})
-        if tele.get("ok") and tele.get("rows"):
-            r = d.submit_orders([{"bot": bot, "cmd": "travel %s" % plan["zone"]}],
+        spot = db_call("get_grind_spot", {"zoneId": plan["zoneId"],
+                                          "minlevel": plan["band_min"],
+                                          "maxlevel": plan["band_max"]})
+        if spot.get("ok") and spot.get("rows"):
+            x, y = spot["rows"][0][0], spot["rows"][0][1]
+            r = d.submit_orders([{"bot": bot, "cmd": "go %s;%s" % (x, y)}],
                                 master=LEO, trusted=_trusted_live(), nowait=True)
             results.extend(r)
+            plan["grind_spot"] = {"x": x, "y": y}
         else:
             results.append({"bot": bot, "cmd": "travel %s" % plan["zone"],
-                            "status": "no tele point - walk/rpg to the zone",
+                            "status": "no hub - walk/rpg to the zone",
                             "detail": plan["zone"]})
     st = _op_state(bot, "rpg", d)      # nc -new rpg (kill new rpg) + mod 'grind'
     _audit("mission", "%s rpg[%s] -> band %s, zone %s (lvl %d)"
@@ -1674,14 +1687,12 @@ def _op_rpgall(bot, dest, d):
                 d.submit_orders([{"bot": n, "cmd": "leave"}],
                                 master=LEO, trusted=_trusted_live(), nowait=True)
                 plan, err = _leveling_plan(n, track, d)
-                if plan:
-                    spot = db_call("get_grind_spot", {"zoneId": plan["zoneId"],
-                                      "minlevel": plan["band_min"], "maxlevel": plan["band_max"]})
-                    if spot.get("ok") and spot.get("rows"):
-                        x, y = spot["rows"][0][0], spot["rows"][0][1]
-                        d.submit_orders([{"bot": n, "cmd": "go %s;%s" % (x, y)}],
-                                        master=LEO, trusted=_trusted_live(), nowait=True)
-                        _audit("rpgall", "%s: go %s;%s (%s)" % (n, x, y, plan["zone"]))
+                if plan and plan.get("hub"):
+                    line = ".tele name %s %s" % (n, plan["hub"])
+                    tunnel_call("send_command", {"bot": LEO, "cmd": line,
+                                                 "nowait": True})
+                    _audit("rpgall", "%s: .tele name %s %s (%s)"
+                           % (n, n, plan["hub"], plan["zone"]))
                 _op_state(n, "leveling", d)     # nc +new rpg,+grind,-follow,-gather
                 r = d.submit_orders([{"bot": n, "cmd": "grind"}],
                                     master=LEO, trusted=_trusted_live(), nowait=True)
