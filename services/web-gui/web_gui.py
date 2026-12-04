@@ -118,6 +118,7 @@ STATES_FILE = os.environ.get(
     "WEBGUI_STATES_FILE", os.path.expanduser("~/.webgui-states.json"))
 LEO_UNIT = os.environ.get("WEBGUI_LEO_UNIT", "leo.service")
 CENSUS = os.environ.get("WEBGUI_CENSUS", "i_was_here")
+CENSUS_GUILD = os.environ.get("WEBGUI_GUILD", "Special FXc")   # guild members on ANY account appear (bank alts)
 TIMEOUT = float(os.environ.get("WEBGUI_TIMEOUT", "15"))
 
 AUTH_USER = os.environ.get("WEB_GUI_USER", "director")
@@ -140,7 +141,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
 # second wall either way.
 MISSION_OPS = ("raw", "maintenance", "travel", "farm", "walk", "vendor", "vendor_all", "state",
                "standdown", "online", "offline", "leave", "disband",
-               "status", "farmzone", "rpg")
+               "status", "farmzone", "rpg", "rawall", "rpgall")
 
 # the grind-pool leveling guide (data/leveling-guide.json - seed data, see
 # its docTruthNote: zone IDs/hotspots unverified until checked against the
@@ -336,7 +337,7 @@ def _state_keeper():
         try:
             snap = {k: v for k, v in STATES.items()
                     if (v or {}).get("state") in STATE_PRESETS}
-            cen = db_call("get_online_census", {"account_like": CENSUS})
+            cen = db_call("get_online_census", {"account_like": CENSUS, "guild": CENSUS_GUILD})
             online = _keeper_online(cen) if cen.get("ok") else set()
             names = {}
             for row in (cen.get("rows") or []):
@@ -543,7 +544,7 @@ def _position_loop():
     while True:
         cycle += 1
         try:
-            cen = db_call("get_online_census", {"account_like": CENSUS})
+            cen = db_call("get_online_census", {"account_like": CENSUS, "guild": CENSUS_GUILD})
             if cen.get("ok"):
                 now = time.time()
                 with POSITIONS_LOCK:
@@ -713,7 +714,7 @@ def api_sweep():
     position-probe cycle over the whole census NOW instead of waiting for
     the poller's next round - the table's online column reconciles from
     those answers (live vs online(DB) vs offline)."""
-    cen = db_call("get_online_census", {"account_like": CENSUS})
+    cen = db_call("get_online_census", {"account_like": CENSUS, "guild": CENSUS_GUILD})
     n = len(cen.get("rows") or []) if cen.get("ok") else 0
     SWEEP_NOW.set()
     _audit("sweep", "db sweep fired over %d census toons" % n)
@@ -768,6 +769,7 @@ def api_overview():
            "tunnel": tunnel_health(),
            "leo_char": db_call("get_character", {"toon": LEO}),
            "leo_group": db_call("get_group_membership", {"toon": LEO}),
+           "groups": db_call("get_all_groups", {}),
            "missions": api_missions(),
            "handplay": api_handplay(),
            "states": dict(STATES),
@@ -876,7 +878,7 @@ def api_warnings():
     full bags (0 free slots) / nearly full (<=2) - the vendor-run trigger.
     Bag rows flush with the character save, so a just-sold bot can stay
     flagged for minutes (documented staleness, not an error)."""
-    census = db_call("get_online_census", {"account_like": CENSUS})
+    census = db_call("get_online_census", {"account_like": CENSUS, "guild": CENSUS_GUILD})
     out = []
     scan_errors = []
     BAGS = {}
@@ -971,7 +973,7 @@ def api_handplay_set(toon, on):
 
 def _trusted_live():
     """Toons the reconciler has live-verified (Tier 0 proof of life)."""
-    cen = db_call("get_online_census", {"account_like": CENSUS})
+    cen = db_call("get_online_census", {"account_like": CENSUS, "guild": CENSUS_GUILD})
     return [n for n, t in api_truth(cen).get("truth", {}).items()
             if t.get("state") == "live"]
 
@@ -1112,7 +1114,7 @@ def api_doctor():
                          "detail": str(e)[:200]})
 
     def _census():
-        r = db_call("get_online_census", {"account_like": CENSUS})
+        r = db_call("get_online_census", {"account_like": CENSUS, "guild": CENSUS_GUILD})
         if not r.get("ok"):
             raise RuntimeError(json.dumps(r)[:160])
         return "%d toon rows" % len(r.get("rows", []))
@@ -1120,7 +1122,7 @@ def api_doctor():
     probe("db-search census", _census)
 
     def _bags():
-        r = db_call("get_online_census", {"account_like": CENSUS})
+        r = db_call("get_online_census", {"account_like": CENSUS, "guild": CENSUS_GUILD})
         if not r.get("ok"):
             raise RuntimeError("census unavailable")
         bad, seen = [], 0
@@ -1240,7 +1242,7 @@ def _op_status(bot, d):
     # failure must answer the request, never kill the handler.
     try:
         if bot == "ALL":
-            cen = db_call("get_online_census", {"account_like": CENSUS})
+            cen = db_call("get_online_census", {"account_like": CENSUS, "guild": CENSUS_GUILD})
             names = [r[0] for r in (cen.get("rows") or [])
                      if str(r[6]) == "1"]
             got = d.ask_all_bots(names, "rpg status", nowait=True)
@@ -1555,7 +1557,7 @@ def _op_rpg(bot, dest, d):
     # teleport - A28 harbor rules apply to .tele; 'travel <dest>' goes
     # through validate() like every mission)
     track = (dest or "wotlk").strip().lower()
-    tr = api_truth(db_call("get_online_census", {"account_like": CENSUS}))
+    tr = api_truth(db_call("get_online_census", {"account_like": CENSUS, "guild": CENSUS_GUILD}))
     if (tr.get("truth") or {}).get(bot, {}).get("state") == "offline":
         return {"ok": False, "queried_at": _now(),
                 "error": {"code": "refused",
@@ -1596,8 +1598,118 @@ def _op_rpg(bot, dest, d):
             "state": st.get("result", {}), "results": results}
 
 
+def _op_rawall(bot, payload, d):
+    # BATCHED WHISPER: the same operator-raw line to N selected toons.
+    # Same rails as the single raw op (one line, bounded length); each bot
+    # gets its own tunnel send + audit entry.
+    payload = payload or {}
+    raw = str(payload.get("raw", "")).strip()
+    bots = payload.get("bots") or []
+    if not raw or "\n" in raw or "\r" in raw or len(raw) > 300:
+        return {"ok": False, "queried_at": _now(),
+                "error": {"code": "bad_request",
+                          "message": "raw: one line, max 300 chars"}}
+    bots = [b for b in bots if isinstance(b, str)
+            and __import__("re").fullmatch(r"[A-Za-z]+", b) and b != LEO]
+    if not bots:
+        return {"ok": False, "queried_at": _now(),
+                "error": {"code": "bad_request", "message": "no valid toons selected"}}
+    results = []
+    for b in bots:
+        if raw.startswith("."):
+            r = tunnel_call("send_command", {"bot": LEO, "cmd": raw, "nowait": True})
+            _audit("operator-raw", "batch GM: %s" % raw)
+            results.append({"bot": b, "status": "sent" if r.get("ok") else "failed",
+                            "detail": raw})
+        else:
+            r = tunnel_call("send_command", {"bot": b, "cmd": raw, "nowait": True})
+            _audit("operator-raw", "batch whisper %s: %s" % (b, raw))
+            results.append({"bot": b, "status": "sent" if r.get("ok") else "failed",
+                            "detail": raw})
+    ok = any(r["status"] == "sent" for r in results)
+    return {"ok": ok, "queried_at": _now(), "results": results}
+
+
+RPGALL_JOBS = {}
+
+
+def _op_rpgall(bot, dest, d):
+    # FLEET GRIND (operator 2026-12-04): one button -> popup picks the track
+    # (vanilla/tbc/wotlk) -> every sub-cap bot goes through the leveling
+    # dance: bring online, leave party, go to the level-appropriate grind
+    # spot, leveling preset (nc +new rpg,+grind,-follow,-gather), 'grind'
+    # whisper, wait for the bot's 'Grinding' reply, mark done, next toon.
+    # Runs in a background thread; the HTTP call returns the job at once.
+    track = (dest or "wotlk").strip().lower()
+    tracks = LEVELING_GUIDE.get("tracks", {})
+    if track not in tracks:
+        return {"ok": False, "queried_at": _now(),
+                "error": {"code": "bad_request",
+                          "message": "track must be one of %s" % ", ".join(sorted(tracks))}}
+    cap = tracks[track]["levelCap"]
+    cen = db_call("get_online_census", {"account_like": CENSUS, "guild": CENSUS_GUILD})
+    handplay = {h.lower() for h in getattr(d, "HANDPLAY", ())}
+    todo = []
+    for r in (cen.get("rows") or []):
+        n = r[0]
+        if n.lower() == LEO.lower() or n.lower() in handplay:
+            continue
+        if int(r[2]) < cap:
+            todo.append(n)
+    job = {"track": track, "cap": cap, "todo": todo, "done": [], "failed": [],
+           "running": True, "started": _now()}
+    jid = "rpgall-%d" % int(time.time())
+    RPGALL_JOBS[jid] = job
+
+    def _run():
+        for n in todo:
+            try:
+                tr = api_truth(db_call("get_online_census", {"account_like": CENSUS, "guild": CENSUS_GUILD}))
+                st = (tr.get("truth") or {}).get(n, {}).get("state")
+                if st == "offline":
+                    d.submit_orders([{"bot": n, "cmd": "bot add"}],
+                                    master=LEO, trusted=_trusted_live())
+                    _audit("rpgall", "%s: brought online" % n)
+                    time.sleep(2)
+                d.submit_orders([{"bot": n, "cmd": "leave"}],
+                                master=LEO, trusted=_trusted_live(), nowait=True)
+                plan, err = _leveling_plan(n, track, d)
+                if plan:
+                    spot = db_call("get_grind_spot", {"zoneId": plan["zoneId"],
+                                      "minlevel": plan["band_min"], "maxlevel": plan["band_max"]})
+                    if spot.get("ok") and spot.get("rows"):
+                        x, y = spot["rows"][0][0], spot["rows"][0][1]
+                        d.submit_orders([{"bot": n, "cmd": "go %s;%s" % (x, y)}],
+                                        master=LEO, trusted=_trusted_live(), nowait=True)
+                        _audit("rpgall", "%s: go %s;%s (%s)" % (n, x, y, plan["zone"]))
+                _op_state(n, "leveling", d)     # nc +new rpg,+grind,-follow,-gather
+                r = d.submit_orders([{"bot": n, "cmd": "grind"}],
+                                    master=LEO, trusted=_trusted_live(), nowait=True)
+                rep = d._watch_reply(n, 8) if hasattr(d, "_watch_reply") else None
+                grinding = bool(rep) and "grind" in str(rep).lower()
+                _audit("rpgall", "%s: grind whisper -> reply %r (%s)"
+                       % (n, (rep or "")[:60], "GRINDING" if grinding else "no confirm"))
+                if grinding:
+                    _state_set(n, "rpg")
+                    job["done"].append(n)
+                else:
+                    job["failed"].append(n)
+            except Exception as e:
+                _audit("rpgall", "%s: step failed: %s" % (n, e))
+                job["failed"].append(n)
+        job["running"] = False
+        job["finished"] = _now()
+        _audit("rpgall", "fleet grind [%s] done: %d ok, %d failed"
+               % (track, len(job["done"]), len(job["failed"])))
+    threading.Thread(target=_run, daemon=True).start()
+    return {"ok": True, "queried_at": _now(), "job": jid, "track": track,
+            "cap": cap, "toons": todo}
+
+
 _MISSION_HANDLERS = {"status": lambda b, o, de, p, d: _op_status(b, d),
                      "rpg": lambda b, o, de, p, d: _op_rpg(b, de, d),
+                     "rawall": lambda b, o, de, p, d: _op_rawall(b, p, d),
+                     "rpgall": lambda b, o, de, p, d: _op_rpgall(b, de, d),
                      "farmzone": lambda b, o, de, p, d: _op_farmzone(b, de, d),
                      "vendor_all": lambda b, o, de, p, d: _op_vendor_all(b, de, d),
                      "state": lambda b, o, de, p, d: _op_state(b, de, d),
@@ -1611,7 +1723,7 @@ def _submit_tail(bot, op, dest, orders, d):
         # must not whisper-command bots that are offline (live: stand-down
         # lines queued for offline Barret/Umaro who had no mission).
         # 'online' is the exception - its whole job is waking offline bots.
-        tr = api_truth(db_call("get_online_census", {"account_like": CENSUS}))
+        tr = api_truth(db_call("get_online_census", {"account_like": CENSUS, "guild": CENSUS_GUILD}))
         states = tr.get("truth") or {}
         before = len(orders)
         orders = [o for o in orders
@@ -1862,8 +1974,16 @@ letter-spacing:.06em;color:var(--dim);margin-bottom:6px}
   <section class="panel" id="panel-bots">
     <h2>Bots &mdash; census + groups + missions</h2>
     <p class="note">DB rows are last-flushed values (A3/A5 staleness). &ldquo;live&rdquo; asks chat-tunnel <code>inspect</code> for the position right now (offline truth is db-search). The group badge is Leo's group; &ldquo;group&rdquo; checks any toon's own party/raid. <b>Click a toon's name to give them a mission.</b></p>
-    <table id="bots"><thead><tr>
-      <th id="h-toon">toon</th><th id="h-account">account</th><th id="h-lvl">lvl</th><th id="h-class">class</th><th id="h-map">map</th><th id="h-zone">zone</th><th id="h-online">online (DB)</th><th id="h-guild">guild</th><th id="h-group">group</th><th id="h-mission">mission</th><th id="h-xphr">xp/hr</th><th id="h-lvlpct">lvl%</th><th id="h-bags">bags</th><th></th>
+    <div id="batch-bar" style="margin:4px 0;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+  <b>selected:</b> <span id="batch-count">0</span>
+  <input id="batch-raw" placeholder="one line to send to all selected (whisper; leading . = GM from Leo)" style="width:340px">
+  <button id="batch-send" class="warn">send to selected</button>
+  <select id="rpgall-track"><option value="wotlk">rpg all: wotlk (&lt;80)</option><option value="tbc">rpg all: tbc (&lt;70)</option><option value="vanilla">rpg all: vanilla (&lt;60)</option></select>
+  <button id="rpgall-go" class="warn">RPG ALL (fleet grind)</button>
+  <span id="batch-out" class="note"></span>
+</div>
+<table id="bots"><thead><tr>
+      <th><input type="checkbox" id="sel-all" title="select all"></th><th id="h-toon">toon</th><th id="h-account">account</th><th id="h-lvl">lvl</th><th id="h-class">class</th><th id="h-zone">zone</th><th id="h-online">online (DB)</th><th id="h-guild">guild</th><th id="h-group">group</th><th id="h-mission">mission</th><th id="h-xphr">xp/hr</th><th id="h-lvlpct">lvl%</th><th id="h-gold">gold</th><th id="h-bags">bags</th><th></th>
     </tr></thead><tbody></tbody></table>
     <div id="warnings" style="margin:6px 0"></div>
     <div id="toon-modal" class="modal" style="display:none"><div class="box" id="toon-modal-box"></div></div>
@@ -2041,6 +2161,25 @@ function lvlPctCell(name){
     +' xp toward level '+esc(String(l.level+1))+' - the DB is the last save">'
     +esc(l.pct)+'%</td>';
 }
+function goldCell(name){
+  // per-toon money from overview.wallets (get_wallets), formatted g/s/c
+  const rows=((overview||{}).wallets||{}).rows||[];
+  const row=rows.find(x=>x[0]===name);
+  if(!row) return '<td class="off">?</td>';
+  const c=parseInt(row[3])||0;
+  const g=Math.floor(c/10000), si=Math.floor((c%10000)/100), cu=c%100;
+  return '<td title="'+c+' copper">'+(g?g+'g ':'')+(si?si+'s ':'')+cu+'c</td>';
+}
+function groupCell(name){
+  // leader name; blue = 5-man party, red = raid (groupType 2)
+  const gr=((overview||{}).groups||{});
+  const rows=gr.rows||[];
+  const row=rows.find(x=>x[0]===name);
+  if(!row) return '<span class="off">&mdash;</span>';
+  const raid=String(row[2])==='2';
+  return '<span class="badge" style="color:'+(raid?'#ff6b6b':'#6bb8ff')+'" title="'+(raid?'raid':'party')+' led by '+esc(row[1])+'">'+esc(row[1])+'</span>';
+}
+
 function bagsCell(name){
   const b=bagsData[name];
   if(!b) return '<td class="off" title="no bag data yet - the bag scan feeds this every 30s; a persistent ? means the scan is failing (see the warning line above the table)">?</td>';
@@ -2065,11 +2204,12 @@ function zoneCell(name, zoneId){
   }
   return '<td>'+esc(zoneId)+'</td>';
 }
-const row=(r)=>'<tr><td><a href="#" class="toonlink" data-name="'+esc(r[0])+'">'+esc(r[0])+'</a></td><td>'+esc(r[1])+'</td><td>'+esc(r[2])+'</td><td>'+esc(CLASSES[r[3]]||r[3])+'</td><td>'+esc(r[4])+'</td>'+zoneCell(r[0], r[5])+'</td>'
+const row=(r)=>'<tr><td><input type="checkbox" class="selbox" data-name="'+esc(r[0])+'"></td><td><a href="#" class="toonlink" data-name="'+esc(r[0])+'">'+esc(r[0])+'</a></td><td>'+esc(r[1])+'</td><td>'+esc(r[2])+'</td><td>'+esc(CLASSES[r[3]]||r[3])+'</td>'+zoneCell(r[0], r[5])+'</td>'
     +onlineCell(r[0], String(r[6]))+'<td>'+esc(r[7]||'')+'</td>'
-    +'<td>'+badge(r[0])+'</td><td>'+mbadge(r[0])+'</td>'
+    +'<td>'+groupCell(r[0])+'</td><td>'+mbadge(r[0])+'</td>'
     +'<td>'+esc(xphr(r[0])!==null?Math.round(xphr(r[0])):'')+'</td>'
     +lvlPctCell(r[0])
+    +goldCell(r[0])
     +bagsCell(r[0])
     +'<td><button data-name="'+esc(r[0])+'" class="livebtn">live</button> <button data-name="'+esc(r[0])+'" class="grpbtn">group</button></td></tr>';
   if((o.leo_char||{}).ok && (o.leo_char.rows||[]).length){
@@ -2078,6 +2218,8 @@ const row=(r)=>'<tr><td><a href="#" class="toonlink" data-name="'+esc(r[0])+'">'
   }
   if(d.ok){
     for(const r of sortRows(d.rows||[])) tb.innerHTML+=row(r);
+    document.querySelectorAll('.selbox').forEach(b=>{b.checked=selBots.has(b.dataset.name)});
+    $('batch-count').textContent=selBots.size;
     $('bots-note').textContent=(d.row_count||0)+' bot rows - '+d.caveat;
   if(o.live_silent){
     const ws=(o.world||{}).state==='silent'
@@ -2572,6 +2714,36 @@ $('tab-doctor').onclick=async()=>{
 };
 
 $('tab-db').onclick=()=>{$('tab-db').className='sel';$('tab-grammar').className='';$('tab-audit').className='';$('tab-doctor').className='';$('cat-wrap').style='grid';$('grammar-wrap').style.display='none';$('audit-wrap').style.display='none';$('doctor-wrap').style.display='none'};
+
+const selBots=new Set(JSON.parse(localStorage.getItem('selBots')||'[]'));
+const _saveSel=()=>localStorage.setItem('selBots',JSON.stringify([...selBots]));
+document.addEventListener('change',e=>{
+  if(e.target&&e.target.classList&&e.target.classList.contains('selbox')){
+    e.target.checked?selBots.add(e.target.dataset.name):selBots.delete(e.target.dataset.name);
+    _saveSel(); $('batch-count').textContent=selBots.size;
+  }
+  if(e.target&&e.target.id==='sel-all'){
+    document.querySelectorAll('.selbox').forEach(b=>{b.checked=e.target.checked;
+      e.target.checked?selBots.add(b.dataset.name):selBots.delete(b.dataset.name);});
+    _saveSel(); $('batch-count').textContent=selBots.size;
+  }
+});
+$('batch-send').onclick=async()=>{
+  const out=$('batch-out');
+  if(!selBots.size){out.textContent='select toons first (checkboxes)';return}
+  const r=await jpost('/api/mission',{bot:'ALL',op:'rawall',
+    raw:$('batch-raw').value,bots:[...selBots]});
+  out.textContent=r.ok?('sent to '+r.results.filter(x=>x.status==='sent').length+'/'+r.results.length+' toons'):('REFUSED: '+((r.error||{}).message||'?'));
+  setTimeout(loadOverview,1500);
+};
+$('rpgall-go').onclick=async()=>{
+  const b=$('rpgall-go'); b.disabled=true;
+  const r=await jpost('/api/mission',{bot:'ALL',op:'rpgall',dest:$('rpgall-track').value});
+  $('batch-out').textContent=r.ok
+    ?('fleet grind ['+r.track+'] started on '+r.toons.length+' sub-'+r.cap+' toons (job '+r.job+' - progress in the audit tab)')
+    :('REFUSED: '+((r.error||{}).message||'?'));
+  b.disabled=false; setTimeout(loadOverview,2000);
+};
 
 async function loadWarnings(){
   let w; try{ w=await jget('/api/warnings') }

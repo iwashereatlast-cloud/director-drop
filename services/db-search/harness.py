@@ -60,8 +60,13 @@ def main():
         r = handle(adapter, {"tool": "get_online_census", "params": {"account_like": "i_was_here"}})
         check("census envelope (queried_at + caveat)", envelope_ok(r, "get_online_census"), json.dumps(r)[:200])
         names = {row[0] for row in r["rows"]}
-        check("census: every bot-account toon present",
-              names == {"Cecil", "Rydia", "Golbez", "Ayla", "Gau", "Locke", "Vivi"}, names)
+        check("census: every bot-account toon present (plus guild-only "
+              "Banksie and Leo via guild)",
+              names == {"Cecil", "Rydia", "Golbez", "Ayla", "Gau", "Locke",
+                        "Vivi", "Leo", "Banksie"}, names)
+        check("census: guild members on OTHER accounts appear too (bank alt "
+              "Banksie on bankalt1 - live 2026-12-04: no filter may hide him)",
+              "Banksie" in names, names)
         check("census: caveat names the async online flag",
               "online" in r["caveat"].lower() and "async" in r["caveat"].lower(), r["caveat"])
 

@@ -40,7 +40,8 @@ INSERT INTO acore_characters.characters VALUES
   (20, 3, 'Ayla',    2, 2, 30, 0,   12,    5000, 4100,  5400,   1731000100,  2000,  1),  -- ritual bots, online
   (21, 4, 'Gau',     8, 7, 28, 1,   14,    3000, 1800,  2700,   1731000050,  1500,  1),
   (22, 5, 'Locke',  2, 4, 32, 0,   12,    7000, 7300, 10800,   1731000200,  2500,  0),  -- async logout in flight (A3)
-  (23, 6, 'Golbez',  1, 6, 55, 0,   12,   80000, 9500, 14400,   1731000300,  6000,  1);  -- extra bot, online
+  (23, 6, 'Golbez',  1, 6, 55, 0,   12,   80000, 9500, 14400,   1731000300,  6000,  1),  -- extra bot, online
+  (99, 10, 'Banksie', 1, 5, 80, 0,  12, 999000000, 0, 0, 1731000400, 0, 1);  -- bank alt on bankalt1, in guild, online
 
 CREATE TABLE acore_characters.`groups` (
   guid INTEGER PRIMARY KEY, leaderGuid INTEGER, groupType INTEGER,
@@ -63,6 +64,7 @@ INSERT INTO acore_characters.guild VALUES (7, 'Special FXc');
 CREATE TABLE acore_characters.guild_member (
   guildid INTEGER, guid INTEGER, rank INTEGER);
 INSERT INTO acore_characters.guild_member VALUES
+  (7, 99, 0),
   (7, 10, 3),   -- Leo, Leveling Master (live: in the watched guild)
   (7, 11, 0),   -- Cecil, guild master rank
   (7, 12, 1),
@@ -175,7 +177,7 @@ INSERT INTO acore_characters.character_skills VALUES
 
 -- scope-gate outsiders: an account outside the i_was_here% family and a
 -- toon on it that is NOT in the watched guild.
-INSERT INTO acore_auth.account VALUES (9, 'someother', 0, -1);
+INSERT INTO acore_auth.account VALUES (9, 'someother', 0, -1), (10, 'bankalt1', 0, -1);
 INSERT INTO acore_characters.characters VALUES
   (30, 9, 'Zem', 2, 3, 20, 0, 12, 100, 0, 0, 1731000000, 500, 1);
 
