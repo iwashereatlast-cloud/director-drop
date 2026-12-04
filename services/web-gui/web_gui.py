@@ -60,6 +60,7 @@ Run: python3 web_gui.py serve
 import hmac
 import json
 import os
+import random
 import re
 import secrets
 import socket
@@ -139,7 +140,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
 # second wall either way.
 MISSION_OPS = ("raw", "maintenance", "travel", "farm", "walk", "vendor", "vendor_all", "state",
                "standdown", "online", "offline", "leave", "disband",
-               "status", "farmzone", "leveling")
+               "status", "farmzone", "rpg")
 
 # the grind-pool leveling guide (data/leveling-guide.json - seed data, see
 # its docTruthNote: zone IDs/hotspots unverified until checked against the
@@ -179,26 +180,21 @@ PROF_WHO = {"mining": "mining", "herb": "herbalism", "skinning": "skinning"}
 # half of the operator's verify loop). idle's [""] = any answered readback
 # confirms (nothing-enabled is a negative state; the answer IS the proof)
 PRESET_MARKERS = {
-    "grind": ["grind"],
-    "quest": ["quest"],
+    # operator 2026-12-04: grind/quest/leveling presets removed; the rpg
+    # preset's nc ? readback still shows 'grind' (its second leg)
+    "rpg": ["grind"],
     "gather": ["gather"],
-    "leveling": ["quest", "grind"],
     "follow": ["follow"],
     "idle": [""],
 }
 
 
 STATE_PRESETS = {
-    # operator 2026-11-30: grind REMOVES the rpg engine (a pure
-    # combat-grind state, not a questing state):
-    # 'tune grind. it should REMOVE new rpg
-    #  (grind = nc -new rpg,+grind,-follow)'
-    # operator 2026-12-02: grind is the mod's own function -
-    # '/w <bot> grind' (a bare 'grind' whisper), NOT the nc strategy
-    # line; the nc ? readback still shows 'grind' so the keeper's
-    # marker check is unchanged
-    "grind": ("grind",),
-    "quest": ("nc +new rpg,+quest,-grind,-gather,-follow",),
+    # operator 2026-12-04: the standalone grind/quest/leveling presets are
+    # GONE (unused) - the grind-pool leveler is the 'rpg' preset below, and
+    # it DISABLES the new rpg engine first ('nc -new rpg' - new rpg slows
+    # leveling massively), then sends the mod's own 'grind' whisper
+    "rpg": ("nc -new rpg", "grind"),
     # operator PROVEN sequence (live 2026-11-24, executed by hand from
     # Golbez in Westfall: 'nc +new rpg,-follow' then 'rpg do gather' =
     # she gathered the zone on her mount): engine ON, follow off, then
@@ -1528,7 +1524,10 @@ def _leveling_plan(bot, track, d):
              <= exp_rank[track]]
     if not zones:
         zones = band["zones"]     # fall back to the band's list, note it
-    zone = zones[0]
+    # operator 2026-12-04: RANDOM pick within the band's pool (not always
+    # the first zone) - spreads the fleet so bots are not all fighting for
+    # the same kills in one zone (e.g. not everyone in Redridge at 22)
+    zone = random.choice(zones)
     return {"track": track, "level": level, "faction": faction,
             "band": band_name, "band_min": band["min"], "band_max": band["max"],
             "zone": zone["zone"], "zoneId": zone["zoneId"],
@@ -1537,7 +1536,7 @@ def _leveling_plan(bot, track, d):
             "note": "seed data - verify zoneId against the world DB before teleporting"}, None
 
 
-def _op_leveling(bot, dest, d):
+def _op_rpg(bot, dest, d):
     # the grind-pool leveler front door: plan from data/leveling-guide.json
     # (level + track -> band -> faction-fit zone), set the grind state, and
     # travel only if the zone resolves to a game_tele point (never a blind
@@ -1564,15 +1563,15 @@ def _op_leveling(bot, dest, d):
         results.append({"bot": bot, "cmd": "travel %s" % plan["zone"],
                         "status": "no tele point - walk/rpg to the zone",
                         "detail": plan["zone"]})
-    st = _op_state(bot, "grind", d)     # the grind preset (mod's own 'grind')
-    _audit("mission", "%s leveling[%s] -> band %s, zone %s (lvl %d)"
+    st = _op_state(bot, "rpg", d)      # nc -new rpg (kill new rpg) + mod 'grind'
+    _audit("mission", "%s rpg[%s] -> band %s, zone %s (lvl %d)"
            % (bot, track, plan["band"], plan["zone"], plan["level"]))
     return {"ok": True, "queried_at": _now(), "plan": plan,
             "state": st.get("result", {}), "results": results}
 
 
 _MISSION_HANDLERS = {"status": lambda b, o, de, p, d: _op_status(b, d),
-                     "leveling": lambda b, o, de, p, d: _op_leveling(b, de, d),
+                     "rpg": lambda b, o, de, p, d: _op_rpg(b, de, d),
                      "farmzone": lambda b, o, de, p, d: _op_farmzone(b, de, d),
                      "vendor_all": lambda b, o, de, p, d: _op_vendor_all(b, de, d),
                      "state": lambda b, o, de, p, d: _op_state(b, de, d),
@@ -2158,20 +2157,17 @@ async function openModal(name){
     +'<button id="op-travel" class="warn" disabled>travel there</button>'
     +'<button id="op-farm" class="warn" disabled>farm there</button>'
     +'<button id="op-vendor" class="warn" title="no destination needed - the bot sells to the NEAREST vendor wherever it stands; pick a town only for the old teleport run">vendor (sell here)</button></div>'
-    +'<div class="sect"><b>leveling (grind pool)</b>'
+    +'<div class="sect"><b>rpg (grind pool)</b>'
     +'<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">'
     +'<select id="lvl-track">'
     +'<option value="wotlk">wotlk track (to 80)</option>'
     +'<option value="tbc">tbc track (to 70)</option>'
     +'<option value="vanilla">vanilla track (to 60)</option></select>'
-    +'<button id="op-level" class="warn">start leveling (auto zone from level)</button>'
+    +'<button id="op-level" class="warn">start rpg (auto zone from level)</button>'
     +'<span id="lvl-out" class="note"></span></div></div>'
     +'<div class="sect"><b>states (nc-only presets)</b>'
     +'<div style="display:flex;gap:6px;flex-wrap:wrap">'
-    +'<button id="op-grind">grind</button>'
-    +'<button id="op-quest">quest</button>'
     +'<button id="op-gather">gather</button>'
-    +'<button id="op-leveling">leveling</button>'
     +'<button id="op-follow">follow</button>'
     +'<button id="op-idle">idle</button>'
     +'<button id="op-farmzone">farm zone (summon)</button> '
@@ -2308,7 +2304,7 @@ async function openModal(name){
   const lvlb=$('op-level');
   if(lvlb){lvlb.addEventListener('click',async()=>{ if(lvlb.disabled)return;
     lvlb.disabled=true;
-    const r=await jpost('/api/mission',{bot:selToon,op:'leveling',
+    const r=await jpost('/api/mission',{bot:selToon,op:'rpg',
       dest:($('lvl-track')||{}).value||'wotlk'});
     const out=$('lvl-out');
     out.textContent=r.ok
@@ -2317,7 +2313,7 @@ async function openModal(name){
     setTimeout(loadOverview,1500);
     setTimeout(()=>{lvlb.disabled=false;},2000);
   });}
-  ['op-grind','op-quest','op-gather','op-leveling','op-follow','op-idle']
+  ['op-gather','op-follow','op-idle']
     .forEach(id=>{const b=$(id);b.dataset.label=b.textContent;confirmable(b,'state',id.slice(3));});
   $('op-status').onclick=async()=>{
     const out=$('mission-result'); out.textContent='asking...';
