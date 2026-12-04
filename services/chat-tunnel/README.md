@@ -11,9 +11,11 @@ communication.** Five functions, nothing else:
    bound or WINDOW sweep), keeping exactly ONE live pending per bot, so
    reply binding (same bot + window + oldest pending) is never ambiguous.
    Control commands (nc/co/leave/group/bot) coalesce latest-wins within the
-   queue; a swept head flushes the whole backlog in one move; `abort`
-   clears pendings AND queues. GM/master lines (`.tele`, `.playerbots …`)
-   bypass the queue and write immediately.
+   queue; a swept head frees its slot and the pump sends the next queued
+   command (a slow-but-alive bot never loses its backlog - 2026-12-03 live
+   stats showed 25% of sends sweeping at WINDOW=15s with the bots alive);
+   `abort` clears pendings AND queues. GM/master lines (`.tele`,
+   `.playerbots …`) bypass the queue and write immediately.
 2. **Tell the LLM how to talk** — `describe` returns the command grammar
    (send shapes, channels, constraints, matching rule); the daemon bakes it
    into the LLM's system prompt at startup, so the grammar lives HERE, next
