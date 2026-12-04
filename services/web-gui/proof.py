@@ -678,6 +678,40 @@ def main():
         check("rpg plan carries results (go/travel/fallback)",
               isinstance(lv, dict) and bool(lv.get("results")),
               json.dumps(lv)[:160])
+        # --- batched whisper (multi-select) + fleet grind job ---
+        st, ra, _ = http("POST", base + "/api/mission",
+                         {"bot": "ALL", "op": "rawall",
+                          "raw": "nc ?", "bots": ["Ayla", "Golbez", "!!!"]})
+        check("rawall batch-whispers each selected toon (bad names filtered)",
+              st == 200 and ra.get("ok") is True
+              and sorted(r["bot"] for r in ra.get("results", []))
+              == ["Ayla", "Golbez"],
+              json.dumps(ra)[:200])
+        st, rg, _ = http("POST", base + "/api/mission",
+                         {"bot": "ALL", "op": "rpgall", "dest": "vanilla"})
+        check("rpgall starts a fleet-grind job over sub-cap toons "
+              "(vanilla cap 60 -> lvl 30 Ayla included)",
+              st == 200 and rg.get("ok") is True and rg.get("cap") == 60
+              and "Ayla" in rg.get("toons", []) and rg.get("job"),
+              json.dumps(rg)[:200])
+        st, rg2, _ = http("POST", base + "/api/mission",
+                          {"bot": "ALL", "op": "rpgall", "dest": "bogus"})
+        check("rpgall refuses an unknown track",
+              rg2.get("ok") is False, json.dumps(rg2)[:120])
+        check("the batch bar + rpg-all control are in the page",
+              "batch-send" in page and "rpgall-go" in page
+              and "selbox" in page, "")
+        check("map column removed; gold column + leader-name group cell added",
+              "h-map" not in page and "h-gold" in page
+              and "function goldCell" in page and "function groupCell" in page,
+              "")
+        st, ov, _ = http("GET", base + "/api/overview")
+        names = [r[0] for r in (ov.get("census") or {}).get("rows", [])]
+        check("bank alt on a foreign account appears via the guild filter "
+              "(Banksie) - and can be marked hand-play",
+              "Banksie" in names, json.dumps(names))
+        check("overview carries the groups map (leader per toon)",
+              "groups" in ov and "rows" in (ov.get("groups") or {}), "")
         check("rpg refuses an offline bot (Tier 1)",
               lv3.get("ok") is False
               and (lv3.get("error") or {}).get("code") == "refused",
@@ -1045,8 +1079,9 @@ def main():
                 break
             time.sleep(0.5)
         check("a new action shows up in the since-last-review digest",
-              rv1.get("counts", {}).get("actions") == 1
-              and "leave" in ((rv1.get("new_actions") or [{}])[0].get("detail") or ""),
+              (rv1.get("counts", {}).get("actions") or 0) >= 1
+              and any("leave" in (a.get("detail") or "")
+                      for a in (rv1.get("new_actions") or [])),
               json.dumps(rv1.get("new_actions"))[:200])
         st, mk2, _ = http("POST", base + "/api/review", {"action": "mark"})
         st, rv2, _ = http("GET", base + "/api/review")

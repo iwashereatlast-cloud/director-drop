@@ -155,13 +155,18 @@ CATALOG = {
             "JOIN acore_auth.account a ON a.id = c.account "
             "LEFT JOIN acore_characters.guild_member gm ON gm.guid = c.guid "
             "WHERE a.username LIKE '{account_like}' "
+            "OR gm.guildid IN (SELECT guildid FROM acore_characters.guild "
+            "                  WHERE name = '{guild}') "
             "ORDER BY a.username, c.name"),
-    "params": {"account_like": "required - account name prefix, e.g. i_was_here% is not allowed; pass the bare prefix (e.g. i_was_here)"},
+    "params": {"account_like": "required - account name prefix, e.g. i_was_here% is not allowed; pass the bare prefix (e.g. i_was_here)",
+               "guild": "optional (default 'Special FXc') - ALSO include every member of this guild, so bank alts on other accounts appear"},
     "timeout": 10,
-    "can": "which toons exist on a set of accounts, their level/class/map/zone, the DB `online` flag, and guild membership",
+    "can": "which toons exist on a set of accounts OR in a guild (bank alts included), their level/class/map/zone, the DB `online` flag, and guild membership",
     "cannot": "whether a bot actually has AI / a master right now (live mastership probe via chat-tunnel); whether an online=1 row is truly logged in (A5)",
     "caveat": "characters.online is reset to 0 at worldserver boot and set asynchronously on login (A5), and bot logins/logouts are queued async (A3): online flags can lag reality by tens of seconds either way. Treat online as a hint; live whisper probes are ground truth for session state.",
-    "fill": lambda p: {"account_like": _p("get_online_census", p, "account_like") + "%"},
+    "fill": lambda p: {"account_like": _p("get_online_census", p, "account_like") + "%",
+                       "guild": _p("get_online_census", p, "guild", required=False,
+                                   pattern=re.compile(r"^[A-Za-z][A-Za-z0-9_ ']{0,31}[A-Za-z0-9]$")) or "Special FXc"},
   },
 
   "get_group_membership": {
@@ -449,6 +454,22 @@ CATALOG = {
     "cannot": "talent NAMES or tree positions - spell names and talent trees are DBC-only on this build (no acore_world.talent table, confirmed live 2026-11-10); use the bot's live 'talents' whisper via chat-tunnel for a named list; what specMask bits mean exactly (raw bitmask, live-unverified)",
     "caveat": "talents flush with the character save - a just-spent point can lag by minutes. Rows are raw spell ids; do not treat them as game-object ids for anything else.",
     "fill": lambda p: {"toon": _p("get_talents", p, "toon")},
+  },
+
+  "get_all_groups": {
+    # every grouped toon with its leader and group type (for the table's
+    # group column: leader name, blue = 5-man party, red = raid)
+    "sql": ("SELECT c.name, lc.name AS leader, g.groupType "
+            "FROM acore_characters.group_member gm "
+            "JOIN acore_characters.`groups` g ON g.guid = gm.guid "
+            "JOIN acore_characters.characters lc ON lc.guid = g.leaderGuid "
+            "JOIN acore_characters.characters c ON c.guid = gm.memberGuid"),
+    "params": {},
+    "timeout": 10,
+    "can": "which toons are grouped, with each group's leader name and type",
+    "cannot": "live group changes between polls (group table is the saved state)",
+    "caveat": "groupType: 0/1 = party (5-man, blue), 2 = raid (red)",
+    "fill": lambda p: {},
   },
 
   "get_wallets": {
