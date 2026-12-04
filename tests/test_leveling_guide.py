@@ -51,14 +51,19 @@ def main():
     check("band min levels are ascending", mins == sorted(mins), str(mins))
     check("first band starts at 1, top band ends at 80",
           mins[0] == 1 and bands[ordered[-1]]["max"] == 80)
-    check("adjacent bands touch at most at the boundary (max <= next min; "
-          "half-open [min,max) lookup resolves the shared level)",
-          all(bands[ordered[i]]["max"] <= bands[ordered[i + 1]]["min"]
-              for i in range(len(ordered) - 1)),
-          str([(ordered[i], bands[ordered[i]]["max"],
-                ordered[i + 1], bands[ordered[i + 1]]["min"])
-               for i in range(len(ordered) - 1)
-               if bands[ordered[i]]["max"] > bands[ordered[i + 1]]["min"]]))
+    # within each TRACK the band sequence must be monotonic and non-over-
+    # lapping (classic and outland bands intentionally overlap globally -
+    # e.g. c55_60 vs o58_63 - the track picks one)
+    for t, tr in tracks.items():
+        seq = [bands[b] for b in tr["bands"]]
+        check("track %s band sequence is monotonic, non-overlapping" % t,
+              all(seq[i]["min"] <= seq[i + 1]["min"]
+                  and seq[i]["max"] <= seq[i + 1]["min"]
+                  for i in range(len(seq) - 1)),
+              str([(tr["bands"][i], seq[i]["max"],
+                    tr["bands"][i + 1], seq[i + 1]["min"])
+                   for i in range(len(seq) - 1)
+                   if seq[i]["max"] > seq[i + 1]["min"]]))
 
     # tracks reference real bands, caps match, prefixes consistent
     for t, tr in tracks.items():
