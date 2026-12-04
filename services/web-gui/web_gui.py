@@ -183,6 +183,7 @@ PRESET_MARKERS = {
     # operator 2026-12-04: grind/quest/leveling presets removed; the rpg
     # preset's nc ? readback still shows 'grind' (its second leg)
     "rpg": ["grind"],
+    "leveling": ["grind"],
     "gather": ["gather"],
     "follow": ["follow"],
     "idle": [""],
@@ -201,10 +202,12 @@ STATE_PRESETS = {
     # Golbez in Westfall: 'nc +new rpg,-follow' then 'rpg do gather' =
     # she gathered the zone on her mount): engine ON, follow off, then
     # the ACTION LAUNCHER; no strategy toggles needed
-    "gather": ("nc +new rpg,-follow", "rpg do gather"),
-    # operator 2026-11-24: leveling is quest+grind ONLY - gather is not
-    # part of it (it filled the fleet's bags with mats and split focus)
-    "leveling": ("nc +new rpg,+quest,+grind,-follow",),
+    # operator 2026-12-04: gather = new rpg ON, grind OFF, follow off,
+    # gather on, then the launcher 'rpg do gather'
+    "gather": ("nc +new rpg,-grind,-follow,+gather", "rpg do gather"),
+    # operator 2026-12-04 (re-added, tuned): leveling = new rpg ON + grind,
+    # NO quest, NO gather (gather filled bags and split focus)
+    "leveling": ("nc +new rpg,+grind,-follow,-gather",),
     "follow": ("nc +follow",),
     "idle": ("nc -new rpg,-grind,-quest,-gather,-follow",),
 }
@@ -599,9 +602,13 @@ def _position_loop():
 
 
 # the LEVEL TRACKER store (operator 2026-11-30: 'shows how close they
-# are to leveling - 88% (88,000 of 100,000xp)'): polled from the DB
-# once a minute by the background thread below; the table renders it.
+# are to leveling - 88% (88,000 of 100,000xp)'): polled from the DB by the
+# background thread below. InnoDB serves committed writes from the RAM
+# buffer pool instantly (CONNECTION_ASYNC = ms-level), so polling fast is
+# free - 2026-12-04: default 60s -> 10s (WEBGUI_LEVEL_POLL overrides). Only
+# save-batched fields (xp/level) still move on the worldserver's save tick.
 LEVELS = {}
+LEVEL_POLL = max(1.0, float(os.environ.get("WEBGUI_LEVEL_POLL", "10")))
 
 def _level_tracker():
     while True:
@@ -616,7 +623,7 @@ def _level_tracker():
             # never silent: the journal carries the exact error (the
             # doctor's level-tracker probe prints it on demand too)
             print("level tracker: poll failed: %r" % (e,), flush=True)
-        time.sleep(60)
+        time.sleep(LEVEL_POLL)
 
 
 threading.Thread(target=_level_tracker, daemon=True).start()
@@ -1479,12 +1486,15 @@ def _op_offline(bot, d):
             # unit - proven reliable live ("turning the leo session off
             # worked") - before bringing him back.
             time.sleep(5)
-            if leo_active():
-                res = leo_action("stop")
-                _audit("mission", "ALL offline: /logout did not log Leo "
-                       "out - session-stop fallback -> ok=%s"
-                       % res.get("ok"))
-                time.sleep(5)
+            # live 2026-12-04: the headless client does NOT execute the
+            # /logout slash line (it just appears in chat) - so the session
+            # stop is the PRIMARY mechanism, not a fallback; it cascades
+            # every bot offline with the master (proven live)
+            res = leo_action("stop")
+            _audit("mission", "ALL offline: session stop (%s) -> ok=%s "
+                   "(the /logout line alone does not log out the headless "
+                   "client)" % (LEO_UNIT, res.get("ok")))
+            time.sleep(5)
             res = leo_action("start")
             _audit("mission", "ALL offline follow-up: Leo re-login (start "
                    "%s) -> ok=%s" % (LEO_UNIT, res.get("ok")))
@@ -2184,6 +2194,7 @@ async function openModal(name){
     +'<div class="sect"><b>states (nc-only presets)</b>'
     +'<div style="display:flex;gap:6px;flex-wrap:wrap">'
     +'<button id="op-gather">gather</button>'
+    +'<button id="op-leveling">leveling</button>'
     +'<button id="op-follow">follow</button>'
     +'<button id="op-idle">idle</button>'
     +'<button id="op-farmzone">farm zone (summon)</button> '
@@ -2329,7 +2340,7 @@ async function openModal(name){
     setTimeout(loadOverview,1500);
     setTimeout(()=>{lvlb.disabled=false;},2000);
   });}
-  ['op-gather','op-follow','op-idle']
+  ['op-gather','op-leveling','op-follow','op-idle']
     .forEach(id=>{const b=$(id);b.dataset.label=b.textContent;confirmable(b,'state',id.slice(3));});
   $('op-status').onclick=async()=>{
     const out=$('mission-result'); out.textContent='asking...';
@@ -2599,7 +2610,8 @@ async function loadWarnings(){
 }
 async function tick(){ await loadOverview() }
 tick(); loadCatalogs(); loadWarnings();
-setInterval(tick,5000); setInterval(loadWarnings,30000);
+// bag scan every 10s (was 30s - InnoDB reads are RAM-instant, 2026-12-04)
+setInterval(tick,5000); setInterval(loadWarnings,10000);
 </script></body></html>"""
 
 

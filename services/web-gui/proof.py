@@ -705,14 +705,23 @@ def main():
         http("POST", base + "/api/abort")   # clear the fast op's pending
         st, sga, _ = http("POST", base + "/api/mission",
                           {"bot": "Ayla", "op": "state", "dest": "gather"})
-        check("state gather sends the wiki workflow (strategy + launcher)",
+        check("state gather sends new-rpg ON, grind OFF, then the launcher "
+              "'rpg do gather' (operator 2026-12-04)",
               sga.get("ok") is True and len(sga.get("results", [])) == 2
               and all(r.get("status") == "sent" for r in sga["results"])
-              and any("nc +new rpg,-follow"
+              and any("nc +new rpg,-grind,-follow,+gather"
                       in (r.get("detail") or "") for r in sga["results"])
               and any(r.get("cmd") == "rpg do gather"
                       for r in sga["results"]),
               json.dumps(sga)[:300])
+        http("POST", base + "/api/abort")
+        st, slv, _ = http("POST", base + "/api/mission",
+                          {"bot": "Ayla", "op": "state", "dest": "leveling"})
+        check("state leveling sends nc +new rpg,+grind,-follow,-gather "
+              "(re-added 2026-12-04: grind only, no quest/gather)",
+              slv.get("ok") is True and len(slv.get("results", [])) == 1
+              and slv["results"][0].get("cmd") == "nc +new rpg,+grind,-follow,-gather",
+              json.dumps(slv)[:260])
         st, sid, _ = http("POST", base + "/api/mission",
                           {"bot": "Ayla", "op": "state", "dest": "idle"})
         check("state idle sends the nc stand-down (read-only rpg status never sent)",
@@ -1212,6 +1221,17 @@ def main():
                 break
         check("all-offline logs Leo back IN after a few seconds (audited)",
               relogin, "no re-login audit entry within 12s")
+        stopped = False
+        for _ in range(24):
+            time.sleep(0.5)
+            st, au, _ = http("GET", base + "/api/audit?limit=200")
+            if any("session stop" in (e.get("detail") or "")
+                   for e in au.get("entries", [])):
+                stopped = True
+                break
+        check("all-offline stops the Leo SESSION unit (the headless client "
+              "does not execute /logout - live 2026-12-04) before re-login",
+              stopped, "no session-stop audit entry within 12s")
 
         # --- the DB SWEEP (live 2026-12-02: logged-out bots still show
         # online for minutes - the A5 flag lag; a sweep fires one live
