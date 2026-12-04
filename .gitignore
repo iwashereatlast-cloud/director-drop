@@ -9,3 +9,4 @@ __pycache__/
 
 # chat-tunnel runtime artifacts (service DB + lock)
 services/chat-tunnel/tunnel.db*
+fixture_acore_*.db
