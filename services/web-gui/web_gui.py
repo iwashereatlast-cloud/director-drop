@@ -608,7 +608,7 @@ def _position_loop():
 # free - 2026-12-04: default 60s -> 10s (WEBGUI_LEVEL_POLL overrides). Only
 # save-batched fields (xp/level) still move on the worldserver's save tick.
 LEVELS = {}
-LEVEL_POLL = max(1.0, float(os.environ.get("WEBGUI_LEVEL_POLL", "10")))
+LEVEL_POLL = max(0.5, float(os.environ.get("WEBGUI_LEVEL_POLL", "1")))   # 1s - reads are RAM-instant
 
 def _level_tracker():
     while True:
@@ -2610,8 +2610,9 @@ async function loadWarnings(){
 }
 async function tick(){ await loadOverview() }
 tick(); loadCatalogs(); loadWarnings();
-// bag scan every 10s (was 30s - InnoDB reads are RAM-instant, 2026-12-04)
-setInterval(tick,5000); setInterval(loadWarnings,10000);
+// bag scan every 1s (was 30s - InnoDB reads are RAM-instant; the scan is N
+// cheap per-toon queries over a local socket, 2026-12-04)
+setInterval(tick,5000); setInterval(loadWarnings,1000);
 </script></body></html>"""
 
 
