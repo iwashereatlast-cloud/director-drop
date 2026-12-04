@@ -1,0 +1,205 @@
+{
+  "meta": {
+    "name": "zone-leveling-guide",
+    "version": 1,
+    "purpose": "Seed data for the Grind Pool Leveler: level bands 1-80 with faction-aware zone candidates and high-density grind hotspots, gated by expansion track.",
+    "docTruthNote": "Zone IDs are taken from the mod's own zone list in src/Mgr/Travel/TravelMgr.cpp and src/PlayerbotAIConfig.cpp (checked 2026-12-04). Hotspot names are qualitative hints, not verified coordinates. Before teleporting any bot: verify zone IDs against the server's area data and compute real hotspot coordinates from creature spawn clusters in the world DB (non-elite mobs whose minlevel/maxlevel overlap the band, scored by density).",
+    "deathKnightNote": "Death Knights start at 55. On the wotlk track use band c55_60 until 68, then Northrend."
+  },
+  "bands": {
+    "c1_6": {
+      "min": 1, "max": 6,
+      "zones": [
+        { "zone": "Elwynn Forest", "zoneId": 12, "mapId": 0, "faction": "alliance", "hotspots": ["kobolds on the Fargodeep Mine road", "wolves and stalkers south of Goldshire"] },
+        { "zone": "Dun Morogh", "zoneId": 1, "mapId": 0, "faction": "alliance", "hotspots": ["Frostmane trolls near Anvilmar", "boars and cats around Brewnall"] },
+        { "zone": "Teldrassil", "zoneId": 141, "mapId": 1, "faction": "alliance", "hotspots": ["Gnarlpine camps around Ban'ethil", "webwood spiders and cats near Dolanaar"] },
+        { "zone": "Durotar", "zoneId": 14, "mapId": 1, "faction": "horde", "hotspots": ["boars and scorpids near Razor Hill", "Kul Tiras sailors along the Echo Isles coast"] },
+        { "zone": "Mulgore", "zoneId": 215, "mapId": 1, "faction": "horde", "hotspots": ["plainstriders and prairie wolves around Bloodhoof Village", "Bael'dun excavators at the dig site"] },
+        { "zone": "Tirisfal Glades", "zoneId": 85, "mapId": 0, "faction": "horde", "hotspots": ["zombies and skeletons in the Deathknell fields", "Scarlet converts around Solliden Farmstead"] }
+      ]
+    },
+    "c6_12": {
+      "min": 6, "max": 12,
+      "zones": [
+        { "zone": "Elwynn Forest", "zoneId": 12, "mapId": 0, "faction": "alliance", "hotspots": ["Defias at Brackwell Pumpkin Farm", "lower Fargodeep kobolds"] },
+        { "zone": "Dun Morogh", "zoneId": 1, "mapId": 0, "faction": "alliance", "hotspots": ["Stoneheart troggs at Gol'bolar Quarry"] },
+        { "zone": "Teldrassil", "zoneId": 141, "mapId": 1, "faction": "alliance", "hotspots": ["Gnarlpine camps near the Oracle Glade"] },
+        { "zone": "Durotar", "zoneId": 14, "mapId": 1, "faction": "horde", "hotspots": ["Razormane quilboar camps south of Razor Hill"] },
+        { "zone": "Mulgore", "zoneId": 215, "mapId": 1, "faction": "horde", "hotspots": ["Bael'dun dig site upper camps"] },
+        { "zone": "Tirisfal Glades", "zoneId": 85, "mapId": 0, "faction": "horde", "hotspots": ["Scarlet Crusade at the fields west of Brill", "dusk bats near the Nightmare Vale"] },
+        { "zone": "Eversong Woods", "zoneId": 3430, "mapId": 530, "faction": "horde", "minExpansion": "tbc", "hotspots": ["Mana Wyrm and Lynx packs near Falthrien Academy"] },
+        { "zone": "Azuremyst Isle", "zoneId": 3524, "mapId": 530, "faction": "alliance", "minExpansion": "tbc", "hotspots": ["moonkin and stalker packs around Azure Watch"] }
+      ]
+    },
+    "c12_18": {
+      "min": 12, "max": 18,
+      "zones": [
+        { "zone": "Westfall", "zoneId": 40, "mapId": 0, "faction": "alliance", "hotspots": ["Defias at the Jangolode Mine", "Gold Coast Quarry murlocs"] },
+        { "zone": "Loch Modan", "zoneId": 38, "mapId": 0, "faction": "alliance", "hotspots": ["Mo'grosh ogres along the eastern lake shore", "troggs at Grizzlepaw Ridge"] },
+        { "zone": "Darkshore", "zoneId": 148, "mapId": 1, "faction": "both", "hotspots": ["Greymist murloc village", "Blackwood furbolg camps"] },
+        { "zone": "The Barrens", "zoneId": 17, "mapId": 1, "faction": "horde", "hotspots": ["Kolkar centaurs around the Crossroads", "Razormane and prowler packs south of the Crossroads"] },
+        { "zone": "Silverpine Forest", "zoneId": 130, "mapId": 0, "faction": "horde", "hotspots": ["worgen packs near Pyrewood", "murlocs along the western shore"] },
+        { "zone": "Ghostlands", "zoneId": 3433, "mapId": 530, "faction": "horde", "minExpansion": "tbc", "hotspots": ["ghosts and bats around the Amani pass", "nerubian pits south of Farstrider Enclave"] },
+        { "zone": "Bloodmyst Isle", "zoneId": 3525, "mapId": 530, "faction": "alliance", "minExpansion": "tbc", "hotspots": ["treant and moonstalker packs near Blood Watch"] }
+      ]
+    },
+    "c18_24": {
+      "min": 18, "max": 24,
+      "zones": [
+        { "zone": "Redridge Mountains", "zoneId": 44, "mapId": 0, "faction": "alliance", "hotspots": ["gnoll camps near Lakeshire", "murlocs along the lake shore"] },
+        { "zone": "Duskwood", "zoneId": 10, "mapId": 0, "faction": "both", "hotspots": ["worgen and spiders around the Rotting Orchard"] },
+        { "zone": "Wetlands", "zoneId": 11, "mapId": 0, "faction": "both", "hotspots": ["Dragonmaw orcs at Dun Modr", "gnoll camps along the road east"] },
+        { "zone": "Hillsbrad Foothills", "zoneId": 267, "mapId": 0, "faction": "both", "hotspots": ["Hillsbrad Fields farmhands", "naga around the Southshore shore"] },
+        { "zone": "Stonetalon Mountains", "zoneId": 406, "mapId": 1, "faction": "both", "hotspots": ["Venture Co. loggers at Windshear Crag", "harpies along the Charred Vale"] },
+        { "zone": "Ashenvale", "zoneId": 331, "mapId": 1, "faction": "both", "hotspots": ["Thistlefur furbolg camps", "satyrs near the Xavian falls"] }
+      ]
+    },
+    "c24_30": {
+      "min": 24, "max": 30,
+      "zones": [
+        { "zone": "Duskwood", "zoneId": 10, "mapId": 0, "faction": "both", "hotspots": ["ogres at the Vul'gol mound", "worgen packs along the Stitches road"] },
+        { "zone": "Wetlands", "zoneId": 11, "mapId": 0, "faction": "both", "hotspots": ["Mirefin murlocs in the southern marsh"] },
+        { "zone": "Hillsbrad Foothills", "zoneId": 267, "mapId": 0, "faction": "both", "hotspots": ["Dun Garok dwarves", "yeti caves near the Alterac border"] },
+        { "zone": "Thousand Needles", "zoneId": 400, "mapId": 1, "faction": "both", "hotspots": ["Splithoof centaurs at the Splithoof Crag", "harpies at Highperch"] },
+        { "zone": "Ashenvale", "zoneId": 331, "mapId": 1, "faction": "both", "hotspots": ["Zoram Strand naga", "satyrs near the corrupted moonwell"] },
+        { "zone": "Stonetalon Mountains", "zoneId": 406, "mapId": 1, "faction": "both", "hotspots": ["Grimtotem camps in the southeast"] }
+      ]
+    },
+    "c30_36": {
+      "min": 30, "max": 36,
+      "zones": [
+        { "zone": "Stranglethorn Vale", "zoneId": 33, "mapId": 0, "faction": "both", "hotspots": ["Kurzen's Compound", "tigers and panthers around Nesingwary's Camp"] },
+        { "zone": "Arathi Highlands", "zoneId": 45, "mapId": 0, "faction": "both", "hotspots": ["Witherbark trolls at Witherbark Village", "Boulderfist ogres at Boulderfist Hall"] },
+        { "zone": "Desolace", "zoneId": 405, "mapId": 1, "faction": "both", "hotspots": ["Kolkar and Magram centaur villages", "kodo packs at the Kodo Graveyard"] },
+        { "zone": "Thousand Needles", "zoneId": 400, "mapId": 1, "faction": "both", "hotspots": ["Grimtotem at the Darkcloud Pinnacle approach", "buzzards and Salt Flats serpents"] },
+        { "zone": "Alterac Mountains", "zoneId": 36, "mapId": 0, "faction": "both", "hotspots": ["yetis at Growless Cave"] }
+      ]
+    },
+    "c36_41": {
+      "min": 36, "max": 41,
+      "zones": [
+        { "zone": "Stranglethorn Vale", "zoneId": 33, "mapId": 0, "faction": "both", "hotspots": ["Venture Co. Base Camp", "Bloodscalp troll ruins"] },
+        { "zone": "Badlands", "zoneId": 3, "mapId": 0, "faction": "both", "hotspots": ["Dustbelcher ogre camps", "coyotes and basilisks across the central flats"] },
+        { "zone": "Swamp of Sorrows", "zoneId": 8, "mapId": 0, "faction": "both", "hotspots": ["whelp dens at the Pool of Tears", "murlocs along the southern shore"] },
+        { "zone": "Arathi Highlands", "zoneId": 45, "mapId": 0, "faction": "both", "hotspots": ["Boulderfist ogres at the Drywhisker approach"] },
+        { "zone": "Desolace", "zoneId": 405, "mapId": 1, "faction": "both", "hotspots": ["Slitherblade naga at the Ranazjar Isle shore"] },
+        { "zone": "Dustwallow Marsh", "zoneId": 15, "mapId": 1, "faction": "both", "hotspots": ["Darkmist spiders in the western marsh"] }
+      ]
+    },
+    "c41_46": {
+      "min": 41, "max": 46,
+      "zones": [
+        { "zone": "Tanaris", "zoneId": 440, "mapId": 1, "faction": "both", "hotspots": ["Wastewander bandits around the eastern dunes", "Wastewander camp at the Noonshade Ruins"] },
+        { "zone": "Feralas", "zoneId": 357, "mapId": 1, "faction": "both", "hotspots": ["Grimtotem camps", "harpies at the Ruins of Ravenwind"] },
+        { "zone": "The Hinterlands", "zoneId": 51, "mapId": 0, "faction": "both", "hotspots": ["wolf and turtle packs along the Revantusk coast"] },
+        { "zone": "Searing Gorge", "zoneId": 47, "mapId": 0, "faction": "both", "zoneIdVerify": true, "hotspots": ["Dark Iron dwarves at the Slag Pits approach"] },
+        { "zone": "Dustwallow Marsh", "zoneId": 15, "mapId": 1, "faction": "both", "hotspots": ["ogres at the Black Shield area", "Mirefin murlocs in the southeast"] }
+      ]
+    },
+    "c46_51": {
+      "min": 46, "max": 51,
+      "zones": [
+        { "zone": "Tanaris", "zoneId": 440, "mapId": 1, "faction": "both", "hotspots": ["Southsea pirates at Lost Rigger Cove"] },
+        { "zone": "Feralas", "zoneId": 357, "mapId": 1, "faction": "both", "hotspots": ["Feral Scar yetis", "Sprite Darters and gnolls in the northwest"] },
+        { "zone": "The Hinterlands", "zoneId": 51, "mapId": 0, "faction": "both", "hotspots": ["Vilebranch trolls at the Shaol'watha approach", "saltwater turtles along the coast"] },
+        { "zone": "Azshara", "zoneId": 16, "mapId": 1, "faction": "both", "hotspots": ["Legashi naga on the southern beaches", "ghosts around the Haldarr Encampment"] },
+        { "zone": "Searing Gorge", "zoneId": 47, "mapId": 0, "faction": "both", "zoneIdVerify": true, "hotspots": ["Dark Irons and slags around the central cauldron"] },
+        { "zone": "Un'Goro Crater", "zoneId": 490, "mapId": 1, "faction": "both", "hotspots": ["diemetradons around Fire Plume Ridge", "tar beasts in the tar pits"] }
+      ]
+    },
+    "c51_55": {
+      "min": 51, "max": 55,
+      "zones": [
+        { "zone": "Un'Goro Crater", "zoneId": 490, "mapId": 1, "faction": "both", "hotspots": ["Gorishi wasps at the southeastern hive approach", "ravasaurs in the east"] },
+        { "zone": "Felwood", "zoneId": 361, "mapId": 1, "faction": "both", "hotspots": ["Deadwood furbolg camps", "Jadefire satyrs at the Jadefire Run"] },
+        { "zone": "Western Plaguelands", "zoneId": 28, "mapId": 0, "faction": "both", "hotspots": ["skeletons at Sorrow Hill", "scourge around Dalson's Tears"] },
+        { "zone": "Burning Steppes", "zoneId": 46, "mapId": 0, "faction": "both", "hotspots": ["Blackrock orc camps along the Blackrock Pass road"] },
+        { "zone": "Blasted Lands", "zoneId": 4, "mapId": 0, "faction": "both", "hotspots": ["snickerfang hyenas across the flats", "ogres at the Dreadmaul Hold approach"] }
+      ]
+    },
+    "c55_60": {
+      "min": 55, "max": 60,
+      "zones": [
+        { "zone": "Winterspring", "zoneId": 618, "mapId": 1, "faction": "both", "hotspots": ["Ice Thistle yetis at Ice Thistle Hills", "owlbeasts near Mazthoril", "furbolgs at the Winterfall camps"], "note": "the classic 58-60 grind; default pick for the vanilla track" },
+        { "zone": "Eastern Plaguelands", "zoneId": 139, "mapId": 0, "faction": "both", "hotspots": ["Scarlet mobs at Tyr's Hand", "undead around the Undercroft and Darrowshire"] },
+        { "zone": "Western Plaguelands", "zoneId": 28, "mapId": 0, "faction": "both", "hotspots": ["scourge at the Hearthglen outskirts"], "avoid": "Hearthglen interior mobs; stay outside" },
+        { "zone": "Silithus", "zoneId": 1377, "mapId": 1, "faction": "both", "hotspots": ["silithid hives at the Crystal Vale and Hive'Regal approach"] },
+        { "zone": "Felwood", "zoneId": 361, "mapId": 1, "faction": "both", "hotspots": ["Jadefire satyrs at the upper camps"] },
+        { "zone": "Blasted Lands", "zoneId": 4, "mapId": 0, "faction": "both", "hotspots": ["demons around the Dark Portal"] }
+      ]
+    },
+    "o58_63": {
+      "min": 58, "max": 63,
+      "zones": [
+        { "zone": "Hellfire Peninsula", "zoneId": 3483, "mapId": 530, "faction": "both", "hotspots": ["ghosts at the Expedition Armory", "ravager packs near Falcon Watch", "Shattered Hand orcs along the Path of Glory approach"] }
+      ]
+    },
+    "o63_66": {
+      "min": 63, "max": 66,
+      "zones": [
+        { "zone": "Zangarmarsh", "zoneId": 3521, "mapId": 530, "faction": "both", "hotspots": ["Umbrafen naga at the lakes", "marsh walkers and fen striders across the central marsh"] }
+      ]
+    },
+    "o66_68": {
+      "min": 66, "max": 68,
+      "zones": [
+        { "zone": "Terokkar Forest", "zoneId": 3519, "mapId": 530, "faction": "both", "hotspots": ["Boulderfist ogres at the southern camps", "warp stalkers around Auchindoun"] },
+        { "zone": "Nagrand", "zoneId": 3518, "mapId": 530, "faction": "both", "hotspots": ["talbuk herds across the plains", "ogres at the Kil'sorrow camps"] }
+      ]
+    },
+    "o68_70": {
+      "min": 68, "max": 70,
+      "zones": [
+        { "zone": "Netherstorm", "zoneId": 3520, "mapId": 530, "faction": "both", "hotspots": ["blood elves at the Mana Forge Arc area"] },
+        { "zone": "Shadowmoon Valley", "zoneId": 3523, "mapId": 530, "faction": "both", "hotspots": ["fel orcs at the Legion Hold approach", "Shadowmoon orcs in the west"] },
+        { "zone": "Blade's Edge Mountains", "zoneId": 3522, "mapId": 530, "faction": "both", "hotspots": ["raptor packs in the ravines", "ogres at the plateau camps"] }
+      ]
+    },
+    "n68_72": {
+      "min": 68, "max": 72,
+      "zones": [
+        { "zone": "Howling Fjord", "zoneId": 394, "mapId": 571, "faction": "both", "hotspots": ["Winterskorn vrykul villages", "worg and dragonhawk packs inland"] },
+        { "zone": "Borean Tundra", "zoneId": 3537, "mapId": 571, "faction": "both", "hotspots": ["mammoth and rhino herds across the tundra", "Cult of the Damned camps in the northeast"] }
+      ]
+    },
+    "n72_75": {
+      "min": 72, "max": 75,
+      "zones": [
+        { "zone": "Dragonblight", "zoneId": 65, "mapId": 571, "faction": "both", "hotspots": ["Scarlet Onslaught at New Hearthglen", "scourge packs near the Angrathar approach"] }
+      ]
+    },
+    "n75_77": {
+      "min": 75, "max": 77,
+      "zones": [
+        { "zone": "Grizzly Hills", "zoneId": 66, "mapId": 571, "faction": "both", "hotspots": ["furbolg camps in the redwood forests", "Drakuru trolls at the Drakil'jin approach"] },
+        { "zone": "Zul'Drak", "zoneId": 67, "mapId": 571, "faction": "both", "hotspots": ["troll and scourge camps in the southern tier"] }
+      ]
+    },
+    "n77_80": {
+      "min": 77, "max": 80,
+      "zones": [
+        { "zone": "Sholazar Basin", "zoneId": 3711, "mapId": 571, "faction": "both", "hotspots": ["gorloc and frenzyheart camps", "wildlife packs along the rivers"] },
+        { "zone": "Zul'Drak", "zoneId": 67, "mapId": 571, "faction": "both", "hotspots": ["upper tier troll and scourge camps"] },
+        { "zone": "The Storm Peaks", "zoneId": 495, "mapId": 571, "faction": "both", "zoneIdVerify": true, "hotspots": ["iron dwarf camps", "worg packs in the central valleys"] },
+        { "zone": "Icecrown", "zoneId": 210, "mapId": 571, "faction": "both", "hotspots": ["scourge at the Valley of Lost Hope", "vrykul at the Jotunheim approach"], "avoid": "elite packs around Icecrown Citadel" }
+      ]
+    }
+  },
+  "tracks": {
+    "vanilla": {
+      "levelCap": 60,
+      "description": "Classic zones only. At 58-60 use Winterspring, Eastern Plaguelands, or Silithus. Never Outland.",
+      "bands": ["c1_6", "c6_12", "c12_18", "c18_24", "c24_30", "c30_36", "c36_41", "c41_46", "c46_51", "c51_55", "c55_60"]
+    },
+    "tbc": {
+      "levelCap": 70,
+      "description": "Classic through 57 (the c55_60 band serves levels 55-57), then Outland 58-70. TBC starting zones (Eversong, Azuremyst, Ghostlands, Bloodmyst) are allowed.",
+      "bands": ["c1_6", "c6_12", "c12_18", "c18_24", "c24_30", "c30_36", "c36_41", "c41_46", "c46_51", "c51_55", "c55_60", "o58_63", "o63_66", "o66_68", "o68_70"]
+    },
+    "wotlk": {
+      "levelCap": 80,
+      "description": "Classic through 57 (the c55_60 band serves levels 55-57), Outland 58-67, then Northrend 68-80. Skip the 68-70 Outland bands; push bots to Northrend at 68.",
+      "bands": ["c1_6", "c6_12", "c12_18", "c18_24", "c24_30", "c30_36", "c36_41", "c41_46", "c46_51", "c51_55", "c55_60", "o58_63", "o63_66", "o66_68", "n68_72", "n72_75", "n75_77", "n77_80"]
+    }
+  }
+}
