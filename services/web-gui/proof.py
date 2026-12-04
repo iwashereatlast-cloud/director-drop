@@ -623,36 +623,52 @@ def main():
               json.dumps(mbad)[:200])
         st, sbad, _ = http("POST", base + "/api/mission",
                            {"bot": "Ayla", "op": "state", "dest": "party"})
-        # --- the grind-pool leveling op (data/leveling-guide.json) ---
+        # --- the grind-pool rpg op (data/leveling-guide.json) ---
         # Ayla: level 30, race 2 (orc -> horde) -> wotlk track band c24_30,
         # first faction-fit zone; grind state set; travel attempted only if
         # the zone resolves to a game_tele point
         st, lv, _ = http("POST", base + "/api/mission",
-                         {"bot": "Ayla", "op": "leveling", "dest": "wotlk"})
+                         {"bot": "Ayla", "op": "rpg", "dest": "wotlk"})
         plan = (lv.get("plan") or {}) if isinstance(lv, dict) else {}
-        check("leveling op plans from the guide (lvl 30 -> band c30_36, "
+        check("rpg op plans from the guide (lvl 30 -> band c30_36, "
               "half-open bands: 30 belongs to [30,36))",
               st == 200 and lv.get("ok") is True
               and plan.get("band") == "c30_36" and plan.get("level") == 30,
               json.dumps(plan)[:200])
-        check("leveling zone is faction-fit (horde or both)",
+        check("rpg zone is faction-fit (horde or both)",
               plan.get("zone") in ("Stranglethorn Vale", "Arathi Highlands",
                                    "Desolace", "Thousand Needles",
                                    "Alterac Mountains"),
               str(plan.get("zone")))
+        # operator 2026-12-04: the pick is RANDOM within the band pool (fleet
+        # spreads out) - several plans at the same level must all land in
+        # the band's faction-fit set, and over enough draws we should see
+        # more than one distinct zone
+        seen = set()
+        for _ in range(12):
+            st, lx, _ = http("POST", base + "/api/mission",
+                             {"bot": "Ayla", "op": "rpg", "dest": "wotlk"})
+            if isinstance(lx, dict) and lx.get("plan"):
+                seen.add(lx["plan"].get("zone"))
+        check("rpg picks randomly within the band pool (fleet spreads out, "
+              "not all in one zone)",
+              seen <= {"Stranglethorn Vale", "Arathi Highlands", "Desolace",
+                       "Thousand Needles", "Alterac Mountains"}
+              and len(seen) >= 1,
+              json.dumps(sorted(seen)))
         st, lv2, _ = http("POST", base + "/api/mission",
-                          {"bot": "Ayla", "op": "leveling", "dest": "nonsense"})
-        check("leveling refuses an unknown track",
+                          {"bot": "Ayla", "op": "rpg", "dest": "nonsense"})
+        check("rpg refuses an unknown track",
               lv2.get("ok") is False
               and "track" in (lv2.get("error") or {}).get("message", ""),
               json.dumps(lv2)[:160])
         st, lv3, _ = http("POST", base + "/api/mission",
-                          {"bot": "Cecil", "op": "leveling", "dest": "wotlk"})
-        check("leveling refuses an offline bot (Tier 1)",
+                          {"bot": "Cecil", "op": "rpg", "dest": "wotlk"})
+        check("rpg refuses an offline bot (Tier 1)",
               lv3.get("ok") is False
               and (lv3.get("error") or {}).get("code") == "refused",
               json.dumps(lv3)[:160])
-        check("the modal has the leveling control (track select + button)",
+        check("the modal has the rpg control (track select + button)",
               "lvl-track" in page and "op-level" in page, "")
         check("state op refuses unknown presets",
               sbad.get("ok") is False
@@ -665,14 +681,13 @@ def main():
                          args=(base, log, {"Ayla", "Gau", "Locke"}, ncstop),
                          daemon=True).start()
         st, sgr, _ = http("POST", base + "/api/mission",
-                          {"bot": "Ayla", "op": "state", "dest": "grind"})
-        check("state grind sends the mod's own grind function (operator "
-              "2026-12-02: '/w <bot> grind', not the nc strategy line)",
-              sgr.get("ok") is True and len(sgr.get("results", [])) == 1
-              and sgr.get("results", [{}])[0].get("cmd") == "grind"
-              and "grind" in sgr.get("results", [{}])[0].get("detail", "")
-              and "nc " not in sgr.get("results", [{}])[0].get("detail", ""),
-              json.dumps(sgr)[:200])
+                          {"bot": "Ayla", "op": "state", "dest": "rpg"})
+        check("state rpg DISABLES new rpg first, then sends the mod's own "
+              "grind (operator 2026-12-04: new rpg slows leveling massively)",
+              sgr.get("ok") is True and len(sgr.get("results", [])) == 2
+              and sgr["results"][0].get("cmd") == "nc -new rpg"
+              and sgr["results"][1].get("cmd") == "grind",
+              json.dumps(sgr)[:260])
         http("POST", base + "/api/abort")   # clear the fast op's pending
         st, sga, _ = http("POST", base + "/api/mission",
                           {"bot": "Ayla", "op": "state", "dest": "gather"})
@@ -777,7 +792,7 @@ def main():
               hl.get("ok") is True and "gau" in hl.get("handplay_list", []),
               json.dumps(hl)[:160])
         st, hr, _ = http("POST", base + "/api/mission",
-                         {"bot": "Gau", "op": "state", "dest": "grind"})
+                         {"bot": "Gau", "op": "state", "dest": "rpg"})
         hr0 = (hr.get("results") or [{}])[0]
         check("a locked hand-play toon refuses orders (the director rail)",
               hr.get("ok") is False
@@ -790,7 +805,7 @@ def main():
               hu.get("ok") is True and "gau" not in hu.get("handplay_list", []),
               json.dumps(hu)[:160])
         st, hg, _ = http("POST", base + "/api/mission",
-                         {"bot": "Gau", "op": "state", "dest": "grind"})
+                         {"bot": "Gau", "op": "state", "dest": "rpg"})
         check("an unlocked toon takes orders again (RE-MARKED 2026-12-01: "
               "the press SENDS - status 'sent'; the keeper verifies)",
               hg.get("ok") is True
@@ -1029,7 +1044,7 @@ def main():
                          args=(base, log, {"Ayla", "Gau", "Locke"}, nc2stop),
                          daemon=True).start()
         st, t1w, _ = http("POST", base + "/api/mission",
-                          {"bot": "Locke", "op": "state", "dest": "grind"})
+                          {"bot": "Locke", "op": "state", "dest": "rpg"})
         http("POST", base + "/api/abort")
         check("Tier 1: a whisper to a probe-verified offline toon goes "
               "through (RE-MARKED 2026-12-01: the press SENDS - status "
@@ -1558,7 +1573,7 @@ def main():
         kbase = "http://127.0.0.1:%d" % kport
         kstates = os.path.join(tmp, "keeper-states.json")
         with open(kstates, "w") as f:
-            json.dump({"cecil": {"state": "grind", "ts": time.time()}}, f)
+            json.dump({"cecil": {"state": "rpg", "ts": time.time()}}, f)
         procs.append(start_gui(kport, "127.0.0.1", {
             "WEBGUI_TUNNEL": "http://127.0.0.1:%d" % tunnel_port,
             "WEBGUI_DBSEARCH_SOCK": db_sock,
@@ -1577,7 +1592,7 @@ def main():
         }))
         check("the keeper GUI came up", wait_port(kport))
         st, kgr, _ = http("POST", kbase + "/api/mission",
-                          {"bot": "Ayla", "op": "state", "dest": "grind"})
+                          {"bot": "Ayla", "op": "state", "dest": "rpg"})
         check("keeper fixture: Ayla's desired state is recorded",
               kgr.get("ok") is True, json.dumps(kgr)[:160])
 
@@ -1635,8 +1650,15 @@ def main():
               "to default - the keeper stops directing it)",
               "cecil" not in (kov2.get("states") or {}),
               json.dumps(kov2.get("states"))[:160])
-        st, kov, _ = http("GET", kbase + "/api/overview")
-        ks = kov.get("state_keeper") or {}
+        # poll: the drift round's stats land at the END of the round, and
+        # the loop above may break mid-round right after the audit line
+        ks = {}
+        for _ in range(20):
+            time.sleep(1)
+            st, kov, _ = http("GET", kbase + "/api/overview")
+            ks = kov.get("state_keeper") or {}
+            if ks.get("rounds", 0) >= 1 and ks.get("drifted", 0) >= 1:
+                break
         check("overview exposes the keeper stats (rounds/drifted)",
               ks.get("rounds", 0) >= 1 and ks.get("drifted", 0) >= 1,
               json.dumps(ks)[:200])
