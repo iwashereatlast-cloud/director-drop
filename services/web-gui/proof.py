@@ -623,6 +623,37 @@ def main():
               json.dumps(mbad)[:200])
         st, sbad, _ = http("POST", base + "/api/mission",
                            {"bot": "Ayla", "op": "state", "dest": "party"})
+        # --- the grind-pool leveling op (data/leveling-guide.json) ---
+        # Ayla: level 30, race 2 (orc -> horde) -> wotlk track band c24_30,
+        # first faction-fit zone; grind state set; travel attempted only if
+        # the zone resolves to a game_tele point
+        st, lv, _ = http("POST", base + "/api/mission",
+                         {"bot": "Ayla", "op": "leveling", "dest": "wotlk"})
+        plan = (lv.get("plan") or {}) if isinstance(lv, dict) else {}
+        check("leveling op plans from the guide (lvl 30 -> band c30_36, "
+              "half-open bands: 30 belongs to [30,36))",
+              st == 200 and lv.get("ok") is True
+              and plan.get("band") == "c30_36" and plan.get("level") == 30,
+              json.dumps(plan)[:200])
+        check("leveling zone is faction-fit (horde or both)",
+              plan.get("zone") in ("Stranglethorn Vale", "Arathi Highlands",
+                                   "Desolace", "Thousand Needles",
+                                   "Alterac Mountains"),
+              str(plan.get("zone")))
+        st, lv2, _ = http("POST", base + "/api/mission",
+                          {"bot": "Ayla", "op": "leveling", "dest": "nonsense"})
+        check("leveling refuses an unknown track",
+              lv2.get("ok") is False
+              and "track" in (lv2.get("error") or {}).get("message", ""),
+              json.dumps(lv2)[:160])
+        st, lv3, _ = http("POST", base + "/api/mission",
+                          {"bot": "Cecil", "op": "leveling", "dest": "wotlk"})
+        check("leveling refuses an offline bot (Tier 1)",
+              lv3.get("ok") is False
+              and (lv3.get("error") or {}).get("code") == "refused",
+              json.dumps(lv3)[:160])
+        check("the modal has the leveling control (track select + button)",
+              "lvl-track" in page and "op-level" in page, "")
         check("state op refuses unknown presets",
               sbad.get("ok") is False
               and sbad.get("error", {}).get("code") == "bad_request",

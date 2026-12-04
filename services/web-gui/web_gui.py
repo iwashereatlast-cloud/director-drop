@@ -139,7 +139,17 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
 # second wall either way.
 MISSION_OPS = ("raw", "maintenance", "travel", "farm", "walk", "vendor", "vendor_all", "state",
                "standdown", "online", "offline", "leave", "disband",
-               "status", "farmzone")
+               "status", "farmzone", "leveling")
+
+# the grind-pool leveling guide (data/leveling-guide.json - seed data, see
+# its docTruthNote: zone IDs/hotspots unverified until checked against the
+# world DB). Loaded once; the leveling op only READS it.
+try:
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "..", "..", "data", "leveling-guide.json")) as _f:
+        LEVELING_GUIDE = json.load(_f)
+except Exception:
+    LEVELING_GUIDE = {"bands": {}, "tracks": {}}
 MISSION_DEST_OPS = ("travel", "farm", "walk", "vendor")
 # The bot states - nc-only, per the owner doctrine of 2026-11-12 (director
 # commit 8f3cd7c): 'rpg status' is READ-ONLY on this build; every command
@@ -1487,7 +1497,82 @@ def _op_offline(bot, d):
                 "result": r.get("result") or r}
 
 
+def _leveling_plan(bot, track, d):
+    """Pick the grind-pool band + zone for a bot on an expansion track.
+    Lookup rule (pinned in tests/test_leveling_guide.py): half-open bands,
+    and where ranges overlap at an expansion boundary the band with the
+    HIGHEST min wins (c55_60 serves 55-57 on tbc/wotlk, o58_63 from 58)."""
+    bands = LEVELING_GUIDE.get("bands", {})
+    tracks = LEVELING_GUIDE.get("tracks", {})
+    if track not in tracks:
+        return None, "track must be one of %s" % ", ".join(sorted(tracks))
+    ch = db_call("get_character", {"toon": bot})
+    if not ch.get("ok") or not ch.get("rows"):
+        return None, "no character row for %s" % bot
+    row = ch["rows"][0]
+    level = int(row[2])
+    faction = (getattr(d, "RACE_FACTION", {}) or {}).get(int(row[3]), "both")
+    blist = tracks[track]["bands"]
+    cands = [b for b in blist
+             if bands[b]["min"] <= level < bands[b]["max"]
+             or (b == blist[-1] and level == bands[b]["max"])]
+    if not cands:
+        return None, "level %d is above the %s track cap %d" % (
+            level, track, tracks[track]["levelCap"])
+    band_name = max(cands, key=lambda b: bands[b]["min"])
+    band = bands[band_name]
+    exp_rank = {"vanilla": 0, "tbc": 1, "wotlk": 2}
+    zones = [z for z in band["zones"]
+             if z["faction"] in (faction, "both")
+             and exp_rank.get(z.get("minExpansion", "vanilla"), 0)
+             <= exp_rank[track]]
+    if not zones:
+        zones = band["zones"]     # fall back to the band's list, note it
+    zone = zones[0]
+    return {"track": track, "level": level, "faction": faction,
+            "band": band_name, "band_min": band["min"], "band_max": band["max"],
+            "zone": zone["zone"], "zoneId": zone["zoneId"],
+            "hotspots": zone.get("hotspots", []),
+            "avoid": zone.get("avoid"),
+            "note": "seed data - verify zoneId against the world DB before teleporting"}, None
+
+
+def _op_leveling(bot, dest, d):
+    # the grind-pool leveler front door: plan from data/leveling-guide.json
+    # (level + track -> band -> faction-fit zone), set the grind state, and
+    # travel only if the zone resolves to a game_tele point (never a blind
+    # teleport - A28 harbor rules apply to .tele; 'travel <dest>' goes
+    # through validate() like every mission)
+    track = (dest or "wotlk").strip().lower()
+    tr = api_truth(db_call("get_online_census", {"account_like": CENSUS}))
+    if (tr.get("truth") or {}).get(bot, {}).get("state") == "offline":
+        return {"ok": False, "queried_at": _now(),
+                "error": {"code": "refused",
+                          "message": "%s is offline - bring it online first"
+                                     % bot}}
+    plan, err = _leveling_plan(bot, track, d)
+    if err:
+        return {"ok": False, "queried_at": _now(),
+                "error": {"code": "bad_request", "message": err}}
+    results = []
+    tele = db_call("get_game_tele", {"name": plan["zone"]})
+    if tele.get("ok") and tele.get("rows"):
+        r = d.submit_orders([{"bot": bot, "cmd": "travel %s" % plan["zone"]}],
+                            master=LEO, trusted=_trusted_live(), nowait=True)
+        results.extend(r)
+    else:
+        results.append({"bot": bot, "cmd": "travel %s" % plan["zone"],
+                        "status": "no tele point - walk/rpg to the zone",
+                        "detail": plan["zone"]})
+    st = _op_state(bot, "grind", d)     # the grind preset (mod's own 'grind')
+    _audit("mission", "%s leveling[%s] -> band %s, zone %s (lvl %d)"
+           % (bot, track, plan["band"], plan["zone"], plan["level"]))
+    return {"ok": True, "queried_at": _now(), "plan": plan,
+            "state": st.get("result", {}), "results": results}
+
+
 _MISSION_HANDLERS = {"status": lambda b, o, de, p, d: _op_status(b, d),
+                     "leveling": lambda b, o, de, p, d: _op_leveling(b, de, d),
                      "farmzone": lambda b, o, de, p, d: _op_farmzone(b, de, d),
                      "vendor_all": lambda b, o, de, p, d: _op_vendor_all(b, de, d),
                      "state": lambda b, o, de, p, d: _op_state(b, de, d),
@@ -2072,7 +2157,15 @@ async function openModal(name){
     +'<div style="display:flex;gap:6px;flex-wrap:wrap">'
     +'<button id="op-travel" class="warn" disabled>travel there</button>'
     +'<button id="op-farm" class="warn" disabled>farm there</button>'
-    +'<button id="op-vendor" class="warn" title="no destination needed - the bot sells to the NEAREST vendor wherever it stands; pick a town only for the old teleport run">vendor (sell here)</button></div></div>'
+    +'<button id="op-vendor" class="warn" title="no destination needed - the bot sells to the NEAREST vendor wherever it stands; pick a town only for the old teleport run">vendor (sell here)</button></div>'
+    +'<div class="sect"><b>leveling (grind pool)</b>'
+    +'<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">'
+    +'<select id="lvl-track">'
+    +'<option value="wotlk">wotlk track (to 80)</option>'
+    +'<option value="tbc">tbc track (to 70)</option>'
+    +'<option value="vanilla">vanilla track (to 60)</option></select>'
+    +'<button id="op-level" class="warn">start leveling (auto zone from level)</button>'
+    +'<span id="lvl-out" class="note"></span></div></div>'
     +'<div class="sect"><b>states (nc-only presets)</b>'
     +'<div style="display:flex;gap:6px;flex-wrap:wrap">'
     +'<button id="op-grind">grind</button>'
@@ -2212,6 +2305,18 @@ async function openModal(name){
       :((r.error&&r.error.message)||'refused');
     out.innerHTML=r.ok?'<span class="on">'+esc(det)+'</span>':'<span class="err">'+esc(det)+'</span>';
   };
+  const lvlb=$('op-level');
+  if(lvlb){lvlb.addEventListener('click',async()=>{ if(lvlb.disabled)return;
+    lvlb.disabled=true;
+    const r=await jpost('/api/mission',{bot:selToon,op:'leveling',
+      dest:($('lvl-track')||{}).value||'wotlk'});
+    const out=$('lvl-out');
+    out.textContent=r.ok
+      ?('band '+r.plan.band+' -> '+r.plan.zone+' (lvl '+r.plan.level+', '+r.plan.track+')')
+      :('REFUSED: '+(((r.error||{}).message)||'?'));
+    setTimeout(loadOverview,1500);
+    setTimeout(()=>{lvlb.disabled=false;},2000);
+  });}
   ['op-grind','op-quest','op-gather','op-leveling','op-follow','op-idle']
     .forEach(id=>{const b=$(id);b.dataset.label=b.textContent;confirmable(b,'state',id.slice(3));});
   $('op-status').onclick=async()=>{
