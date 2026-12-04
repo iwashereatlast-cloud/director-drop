@@ -51,19 +51,12 @@ def main():
     check("band min levels are ascending", mins == sorted(mins), str(mins))
     check("first band starts at 1, top band ends at 80",
           mins[0] == 1 and bands[ordered[-1]]["max"] == 80)
-    # within each TRACK the band sequence must be monotonic and non-over-
-    # lapping (classic and outland bands intentionally overlap globally -
-    # e.g. c55_60 vs o58_63 - the track picks one)
+    # within each TRACK the band mins ascend; ranges may touch/overlap at
+    # expansion boundaries by design (c55_60 serves 55-57 on tbc/wotlk,
+    # then o58_63 takes over at 58) - the lookup rule below resolves it
     for t, tr in tracks.items():
-        seq = [bands[b] for b in tr["bands"]]
-        check("track %s band sequence is monotonic, non-overlapping" % t,
-              all(seq[i]["min"] <= seq[i + 1]["min"]
-                  and seq[i]["max"] <= seq[i + 1]["min"]
-                  for i in range(len(seq) - 1)),
-              str([(tr["bands"][i], seq[i]["max"],
-                    tr["bands"][i + 1], seq[i + 1]["min"])
-                   for i in range(len(seq) - 1)
-                   if seq[i]["max"] > seq[i + 1]["min"]]))
+        seq = [bands[b]["min"] for b in tr["bands"]]
+        check("track %s band mins ascend" % t, seq == sorted(seq), str(seq))
 
     # tracks reference real bands, caps match, prefixes consistent
     for t, tr in tracks.items():
@@ -85,24 +78,28 @@ def main():
               for z in bands[b]["zones"] if z["mapId"] == 530))
 
     # helper: pick a band for a level on a track (the leveler's core
-    # lookup) - half-open [min, max) intervals, last band inclusive, so
-    # boundary levels (55, 68) land on the HIGHER band
+    # lookup). Bands are half-open [min, max) (last band inclusive). Where
+    # ranges overlap at an expansion boundary (c55_60 vs o58_63), the band
+    # with the HIGHEST min wins - that is the track doc's rule: on tbc/wotlk
+    # c55_60 serves 55-57, Outland takes over at 58.
     def band_for(track, level):
         blist = tracks[track]["bands"]
-        for i, b in enumerate(blist):
-            band = bands[b]
-            last = i == len(blist) - 1
-            if band["min"] <= level < band["max"] or (last and level == band["max"]):
-                return b
-        return None
+        cands = [b for b in blist
+                 if bands[b]["min"] <= level < bands[b]["max"]
+                 or (b == blist[-1] and level == bands[b]["max"])]
+        return max(cands, key=lambda b: bands[b]["min"]) if cands else None
     check("lookup: level 1 vanilla -> c1_6", band_for("vanilla", 1) == "c1_6")
+    check("lookup: level 6 vanilla -> c6_12 (boundary goes up)",
+          band_for("vanilla", 6) == "c6_12")
     check("lookup: level 59 vanilla -> c55_60", band_for("vanilla", 59) == "c55_60")
     check("lookup: level 60 vanilla ok, 61 vanilla -> None",
           band_for("vanilla", 60) == "c55_60" and band_for("vanilla", 61) is None)
     check("lookup: wotlk 67 -> o66_68, 68 -> n68_72 (no o68_70 on wotlk)",
           band_for("wotlk", 67) == "o66_68" and band_for("wotlk", 68) == "n68_72")
-    check("lookup: DK start 55 on wotlk -> c55_60 (higher band wins)",
+    check("lookup: DK start 55 on wotlk -> c55_60",
           band_for("wotlk", 55) == "c55_60")
+    check("lookup: tbc 57 -> c55_60, 58 -> o58_63 (Outland takes over)",
+          band_for("tbc", 57) == "c55_60" and band_for("tbc", 58) == "o58_63")
     check("lookup: tbc 70 -> o68_70", band_for("tbc", 70) == "o68_70")
 
     print("leveling-guide tests: %s" % ("ALL PASS" if not FAILS
