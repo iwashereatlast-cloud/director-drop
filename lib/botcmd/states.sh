@@ -7,7 +7,7 @@
 states_presets() {
   cat <<'EOF'
 Built-in presets (conf value = the preset word):
-  rpg      nc -new rpg ; grind   (grind-pool leveling: new rpg DISABLED - it slows leveling - then the mod's own grind whisper; operator 2026-12-04)
+  rpg      nc +new rpg ; grind   (grind-pool leveling: new rpg ON - weights GoGrind=35/DoQuest=65 - plus the mod's own grind whisper; operator 2026-12-04)
   gather   nc +new rpg,-grind,-quest,-follow,+gather ; rpg do gather (the wiki workflow 2026-11-23: the launcher is separate - strategies alone idle the bot; read back with 'rpg status'; needs Herbalism/Mining + a pick for miners)
            strategy no-ops on bots without Herbalism/Mining, so it is safe fleet-wide)
   follow   nc +follow                 (follow-duty: cling to master; NOTE "+new +follow" is a silent no-op - strategies split on ',' only)
@@ -58,7 +58,7 @@ EOF
 # (NewRpgAction.cpp:250-256).
 state_expand() {  # $1 = conf value
   case "$1" in
-    rpg)    printf '%s\n' 'nc -new rpg' 'grind' ;;
+    rpg)    printf '%s\n' 'nc +new rpg' 'grind' ;;
     gather) printf '%s\n' 'nc +new rpg,+gather,-grind,-quest,-follow' 'rpg status do gather' ;;
     follow) printf '%s\n' 'nc +follow' ;;
     idle)   printf '%s\n' 'nc -new rpg,-grind,-quest,-gather,-follow' 'rpg status idle' ;;
