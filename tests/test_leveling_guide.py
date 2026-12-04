@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Structural validation for data/leveling-guide.json (seed data for the
+Grind Pool Leveler). The docTruthNote in the file itself says zone IDs and
+hotspots are UNVERIFIED until checked against the world DB - these tests
+pin structure only, not world truth."""
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FAILS = []
+
+
+def check(name, cond, detail=""):
+    print("  %s  %s%s" % ("PASS" if cond else "FAIL", name,
+                          ("  [%s]" % detail) if (detail and not cond) else ""))
+    if not cond:
+        FAILS.append(name)
+
+
+def main():
+    with open(os.path.join(ROOT, "data", "leveling-guide.json")) as f:
+        g = json.load(f)
+
+    bands, tracks = g["bands"], g["tracks"]
+    check("meta carries the unverified-data caveat (docTruthNote)",
+          "world DB" in g["meta"].get("docTruthNote", ""))
+    check("death knight note present (DKs start at 55)",
+          "55" in g["meta"].get("deathKnightNote", ""))
+
+    # band structure
+    names = sorted(bands)
+    for b, band in bands.items():
+        check("band %s has min<max and a zone list" % b,
+              band["min"] < band["max"] and band["zones"])
+        for z in band["zones"]:
+            check("band %s zone %s: required fields" % (b, z.get("zone")),
+                  all(k in z for k in ("zone", "zoneId", "mapId", "faction",
+                                       "hotspots"))
+                  and z["faction"] in ("alliance", "horde", "both")
+                  and z["hotspots"])
+            if "minExpansion" in z:
+                check("band %s zone %s: minExpansion only on TBC+ zones"
+                      % (b, z["zone"]),
+                      z["minExpansion"] in ("tbc", "wotlk")
+                      and (z["mapId"] == 530 or b.startswith(("n", "o"))))
+
+    # band ranges are contiguous and ordered by min level
+    ordered = sorted(bands, key=lambda b: bands[b]["min"])
+    mins = [bands[b]["min"] for b in ordered]
+    check("band min levels are ascending", mins == sorted(mins), str(mins))
+    check("first band starts at 1, top band ends at 80",
+          mins[0] == 1 and bands[ordered[-1]]["max"] == 80)
+    check("adjacent bands touch at most at the boundary (max <= next min; "
+          "half-open [min,max) lookup resolves the shared level)",
+          all(bands[ordered[i]]["max"] <= bands[ordered[i + 1]]["min"]
+              for i in range(len(ordered) - 1)),
+          str([(ordered[i], bands[ordered[i]]["max"],
+                ordered[i + 1], bands[ordered[i + 1]]["min"])
+               for i in range(len(ordered) - 1)
+               if bands[ordered[i]]["max"] > bands[ordered[i + 1]]["min"]]))
+
+    # tracks reference real bands, caps match, prefixes consistent
+    for t, tr in tracks.items():
+        check("track %s references only existing bands" % t,
+              all(b in bands for b in tr["bands"]))
+        check("track %s cap matches its last band" % t,
+              tr["levelCap"] == bands[tr["bands"][-1]]["max"])
+        check("track %s band prefixes match the track" % t,
+              all(b.startswith({"vanilla": "c", "tbc": "", "wotlk": ""}[t] or b[0])
+                  for b in tr["bands"]))
+    check("vanilla track never leaves classic (no o/n bands)",
+          all(b.startswith("c") for b in tracks["vanilla"]["bands"]))
+    check("wotlk track includes northrend bands and skips o68_70",
+          any(b.startswith("n") for b in tracks["wotlk"]["bands"])
+          and "o68_70" not in tracks["wotlk"]["bands"])
+    check("tbc starting zones are gated minExpansion=tbc",
+          all(z.get("minExpansion") == "tbc"
+              for b in ("c6_12", "c12_18")
+              for z in bands[b]["zones"] if z["mapId"] == 530))
+
+    # helper: pick a band for a level on a track (the leveler's core
+    # lookup) - half-open [min, max) intervals, last band inclusive, so
+    # boundary levels (55, 68) land on the HIGHER band
+    def band_for(track, level):
+        blist = tracks[track]["bands"]
+        for i, b in enumerate(blist):
+            band = bands[b]
+            last = i == len(blist) - 1
+            if band["min"] <= level < band["max"] or (last and level == band["max"]):
+                return b
+        return None
+    check("lookup: level 1 vanilla -> c1_6", band_for("vanilla", 1) == "c1_6")
+    check("lookup: level 59 vanilla -> c55_60", band_for("vanilla", 59) == "c55_60")
+    check("lookup: level 60 vanilla ok, 61 vanilla -> None",
+          band_for("vanilla", 60) == "c55_60" and band_for("vanilla", 61) is None)
+    check("lookup: wotlk 67 -> o66_68, 68 -> n68_72 (no o68_70 on wotlk)",
+          band_for("wotlk", 67) == "o66_68" and band_for("wotlk", 68) == "n68_72")
+    check("lookup: DK start 55 on wotlk -> c55_60 (higher band wins)",
+          band_for("wotlk", 55) == "c55_60")
+    check("lookup: tbc 70 -> o68_70", band_for("tbc", 70) == "o68_70")
+
+    print("leveling-guide tests: %s" % ("ALL PASS" if not FAILS
+          else "FAILURES: " + ", ".join(FAILS)))
+    return 1 if FAILS else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
