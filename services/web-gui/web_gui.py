@@ -139,7 +139,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
 # The GUI's mission forms: ONLY these order shapes are ever built (the
 # client never supplies a free-form cmd); director's validate() is the
 # second wall either way.
-MISSION_OPS = ("raw", "maintenance", "travel", "farm", "walk", "vendor", "vendor_all", "state",
+MISSION_OPS = ("raw", "maintenance", "travel", "farm", "vendor", "vendor_all", "state",
                "standdown", "online", "offline", "leave", "disband",
                "status", "farmzone", "rpg", "rawall", "rpgall")
 
@@ -152,7 +152,7 @@ try:
         LEVELING_GUIDE = json.load(_f)
 except Exception:
     LEVELING_GUIDE = {"bands": {}, "tracks": {}}
-MISSION_DEST_OPS = ("travel", "farm", "walk", "vendor")
+MISSION_DEST_OPS = ("travel", "farm", "vendor")
 # The bot states - nc-only, per the owner doctrine of 2026-11-12 (director
 # commit 8f3cd7c): 'rpg status' is READ-ONLY on this build; every command
 # goes through nc. The gather preset needs Herbalism/Mining; the idle
@@ -2053,7 +2053,7 @@ let overviewSeq=0;   // loadOverview runs on timers AND on every button
                      // rendering stale truth (live 2026-12-02: bringing one
                      // toon online made another show offline until the next
                      // poll) - only the newest response may be applied
-const MVERBS={farm:'farming in',travel:'travelling to',walk:'marching to',vendor:'selling in'};
+const MVERBS={farm:'farming in',travel:'travelling to',vendor:'selling in'};
 function xphr(name){const p=((overview.progress||{}).rows)||[];
   for(const r of p){if(r[0]===name)return r[7]}return null}
 function gold(name){const w=((overview.wallets||{}).rows)||[];

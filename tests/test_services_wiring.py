@@ -436,12 +436,6 @@ def main():
               "live position" in digest and "-14420" in digest, digest)
 
         print("== 1f. travel mission: stand-down -> tele -> confirm -> restore (offline sim) ==")
-        real_hop, real_tick, real_stall, real_max = (director.WALK_HOP,
-                                                     director.WALK_TICK,
-                                                     director.WALK_STALL,
-                                                     director.WALK_MAX)
-        director.WALK_HOP, director.WALK_TICK = 100.0, 0.3
-        director.WALK_STALL, director.WALK_MAX = 40, 120.0
         # sim world: Ayla starts near Goldshire; the fake worldserver honors
         # Leo's '.tele name Ayla BootyBay' by jumping her to the fixture's
         # BootyBay tele point (-14420, 480); the mission then confirms the
@@ -525,21 +519,11 @@ def main():
                                 director.census())
         check("travel to an unknown location is refused",
               "not a known location" in str(err), err)
-        real_pd = director.PATH_DIRECT
-        director.PATH_DIRECT, director.WALK_HOP = 290.0, 200.0
-        hx, hy, d = director._next_hop(-9000.0, 100.0, -9100.0, 150.0)
-        check("final approach within the path budget is ordered DIRECTLY",
-              (hx, hy) == (-9100.0, 150.0), (hx, hy))
-        hx, hy, d = director._next_hop(-9000.0, 100.0, -9600.0, 100.0)
-        check("beyond the budget: straight-line hop capped at WALK_HOP",
-              abs((hx - -9000.0) - (-200.0)) < 0.01 and hy == 100.0, (hx, hy))
-        director.PATH_DIRECT, director.WALK_HOP = real_pd, real_hop
         ow = {"bot": "Gau", "cmd": "walk Booty Bay"}
         err = director.validate(ow, director.census())
-        check("walk (ground-only) order validates without the flight flag",
-              err is None and "_walk" in ow and "_travel" not in ow, (err, ow))
-        director.WALK_HOP, director.WALK_TICK = real_hop, real_tick
-        director.WALK_STALL, director.WALK_MAX = real_stall, real_max
+        check("walk (ground march) is REFUSED now - zombie removed 2026-12-05; "
+              "travel is the only mission move",
+              err is not None and "removed" in str(err), (err, ow))
 
         print("== 1g. farm keeper: tele -> gather -> re-arm -> stand-down cancel ==")
         real_refresh = director.FARM_REFRESH
@@ -628,8 +612,9 @@ def main():
 
         print("== 2. db-search facts: census, masters, sender gates ==")
         online = director.census()
-        check("census (online): Ayla, Gau, Golbez, Leo",
-              sorted(online) == ["Ayla", "Gau", "Golbez", "Leo"], sorted(online))
+        check("census (online): bots + Leo + guild bank alt Banksie",
+              sorted(online) == ["Ayla", "Banksie", "Gau", "Golbez", "Leo"],
+              sorted(online))
         all_bots = director.census(online_only=False)
         check("census (all) includes offline Locke/Cecil/Rydia/Vivi",
               {"Locke", "Cecil", "Rydia", "Vivi"} <= set(all_bots), sorted(all_bots))
@@ -788,30 +773,12 @@ def main():
               "\n" in buf.getvalue() and "daemon: hello" in buf.getvalue()
               and len(buf.getvalue().split(" ")[0]) == 10, buf.getvalue())
 
-        real_llm = director.llm
-        nudged = []
-
-        def slow_llm(messages):
-            time.sleep(1.2)          # a turn slower than the test threshold
-            return "aye"
-
-        director.STILL_WORKING = 0.5
-        director.llm = slow_llm
-        out = director.llm_retry([{"role": "user", "content": "x"}],
-                                 notify=lambda: nudged.append("nudge"))
-        check("slow turn returns its reply", out == "aye", out)
-        check("still-working nudge fired once mid-turn", nudged == ["nudge"], nudged)
-
-        def fast_llm(messages):
-            return "quick"
-
-        director.llm = fast_llm
-        nudged.clear()
-        out = director.llm_retry([{"role": "user", "content": "x"}],
-                                 notify=lambda: nudged.append("nudge"))
-        check("fast turn: no nudge", out == "quick" and nudged == [], (out, nudged))
-        director.llm = real_llm
-        director.STILL_WORKING = 45.0
+        out = director.llm_retry([{"role": "user", "content": "x"}])
+        check("LLM inference is REMOVED (zombie, 2026-12-05): llm_retry "
+              "returns the canned disabled reply and never calls the model",
+              "LLM disabled" in out and "orders" in out, out)
+        out2 = director.llm([{"role": "user", "content": "x"}])
+        check("raw llm() is stubbed too - no ollama traffic", "LLM disabled" in out2, out2)
 
         print("== 8b. turn watchdog: stage tracking + hard abort (live 2026-11-10) ==")
         real_say, real_sw, real_tm = director.say, director.STILL_WORKING, director.TURN_MAX
@@ -865,80 +832,16 @@ def main():
         director.say, director.STILL_WORKING, director.TURN_MAX = \
             real_say, real_sw, real_tm
 
-        print("== 8c. LLM runaway brake (live 2026-11-10: 16,938-token spiral) ==")
-        import io, json as _json, urllib.error
-        real_urlopen = urllib.request.urlopen
-        bodies = []
-
-        class FakeResp(io.BytesIO):
-            pass
-
-        def ok_urlopen(req, timeout=None):
-            bodies.append(_json.loads(req.data.decode()))
-            return io.BytesIO(_json.dumps(
-                {"message": {"content": "aye"}}).encode())
-
-        def think_reject_urlopen(req, timeout=None):
-            bodies.append(_json.loads(req.data.decode()))
-            if "think" in bodies[-1]:
-                raise urllib.error.HTTPError(
-                    req.full_url, 400,
-                    "think is only supported by thinking models",
-                    {}, io.BytesIO(b"think is only supported by thinking models"))
-            return io.BytesIO(_json.dumps(
-                {"message": {"content": "aye"}}).encode())
-
-        urllib.request.urlopen = ok_urlopen
+        print("== 8c. LLM REMOVED (zombie, 2026-12-05): no ollama traffic ==")
+        import urllib.request as _ur
+        real_urlopen = _ur.urlopen
+        def boom(req, timeout=None):
+            raise AssertionError("ollama called - LLM should be dead")
+        _ur.urlopen = boom
         out = director.llm([{"role": "user", "content": "x"}])
-        check("llm request carries the runaway brake and leaves thinking on",
-              out == "aye" and bodies[-1]["options"].get("num_predict") == director.MAX_TOKENS
-              and "think" not in bodies[-1], bodies[-1])
-
-        real_thinking, real_max = director.THINKING, director.MAX_TOKENS
-        director.THINKING = False
-        bodies.clear()
-        urllib.request.urlopen = think_reject_urlopen
-        out = director.llm([{"role": "user", "content": "x"}])
-        check("DIRECTOR_THINKING=0 sends think:false and falls back on rejection",
-              out == "aye" and len(bodies) == 2
-              and bodies[0]["think"] is False and "think" not in bodies[1], bodies)
-        check("num_predict survives the fallback retry",
-              bodies[1]["options"].get("num_predict") == director.MAX_TOKENS, bodies[1])
-
-        director.THINKING, director.MAX_TOKENS = True, 0
-        bodies.clear()
-        urllib.request.urlopen = ok_urlopen
-        director.llm([{"role": "user", "content": "x"}])
-        check("MAX_TOKENS=0 drops the cap",
-              "num_predict" not in bodies[-1]["options"], bodies[-1])
-        director.THINKING, director.MAX_TOKENS = real_thinking, real_max
-        urllib.request.urlopen = real_urlopen
-
-        # empty content but the thinking channel holds the fenced answer
-        def thinking_answer_urlopen(req, timeout=None):
-            bodies.append(_json.loads(req.data.decode()))
-            return io.BytesIO(_json.dumps({"message": {
-                "content": "",
-                "thinking": "plan the JSON... ```json\n{\"reply\": \"aye\", "
-                             "\"orders\": []}\n``` done",
-            }, "done_reason": "stop"}).encode())
-
-        def empty_spiral_urlopen(req, timeout=None):
-            bodies.append(_json.loads(req.data.decode()))
-            return io.BytesIO(_json.dumps({"message": {
-                "content": "", "thinking": "loop loop loop",
-            }, "done_reason": "length"}).encode())
-
-        urllib.request.urlopen = thinking_answer_urlopen
-        out = director.llm([{"role": "user", "content": "x"}])
-        check("empty content recovered from the thinking channel's JSON fence",
-              out.strip().startswith('{"reply": "aye"'), out)
-
-        urllib.request.urlopen = empty_spiral_urlopen
-        out = director.llm([{"role": "user", "content": "x"}])
-        check("capped spiral (done_reason=length) stays empty, not hallucinated",
-              out == "", out)
-        urllib.request.urlopen = real_urlopen
+        check("llm() is a stub: canned reply, urlopen never called",
+              "LLM disabled" in out, out)
+        _ur.urlopen = real_urlopen
 
         print("== 8d. truncated contracts + narration wording (live 2026-11-11) ==")
         out = director._extract_json('"""json\n{"query": "recipes", "text": "have golbez gather"}\n"""')

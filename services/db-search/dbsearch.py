@@ -392,7 +392,9 @@ CATALOG = {
     # LIVE CONVENTION (2026-11-27, mysql probe pack on serverpc): worn gear
     # and equipped BAGS sit in the paperdoll container (bag=0): gear at
     # slots 0-18, equipped bags at slots 19-22; backpack contents are
-    # bag=0 slots 39-54; items INSIDE an equipped bag are stored with
+    # bag=0 slots 23-38 (INVENTORY_SLOT_ITEM_START=23,END=39 - Player.h:681-682; the
+# old 39-54 range silently dropped the whole backpack: '16/88 free' on a full toon);
+# items INSIDE an equipped bag are stored with
     # bag=<the bag's own item-instance guid>. Bank bags never appear in
     # bag=0 slots 19-22, so they are inherently excluded.
     # capacity = 16 backpack slots + ContainerSlots of the equipped bags;
@@ -407,7 +409,7 @@ CATALOG = {
             "AND ci.bag = 0 AND ci.slot BETWEEN 19 AND 22) AS capacity, "
             "(SELECT COUNT(*) FROM acore_characters.character_inventory "
             "WHERE guid = (SELECT guid FROM acore_characters.characters WHERE LOWER(name) = LOWER('{toon}')) "
-            "AND ((bag = 0 AND slot BETWEEN 39 AND 54) OR bag IN "
+            "AND ((bag = 0 AND slot BETWEEN 23 AND 38) OR bag IN "
             "(SELECT item FROM acore_characters.character_inventory "
             "WHERE guid = (SELECT guid FROM acore_characters.characters WHERE LOWER(name) = LOWER('{toon}')) "
             "AND bag = 0 AND slot BETWEEN 19 AND 22))) AS used) t"),

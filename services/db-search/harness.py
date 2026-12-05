@@ -192,7 +192,7 @@ def main():
         check("mounts envelope", envelope_ok(r, "get_mount_items"))
         check("mounts: Chestnut Mare Bridle found in backpack (live slot range)",
               r["row_count"] == 1 and r["rows"][0][2] == "Chestnut Mare Bridle"
-              and r["rows"][0][0] == "0" and r["rows"][0][1] == "41", r)
+              and r["rows"][0][0] == "0" and r["rows"][0][1] == "25", r)   # backpack = slots 23-38 (Player.h:681-682)
         r = handle(adapter, {"tool": "get_bag_space", "params": {"toon": "Ayla"}})
         check("bag space: capacity 24 (16+8 pouch), used 4 (3 backpack + 1 inside the pouch), free 20",
               r.get("ok") and r["rows"] == [["24", "4", "20"]], r)
