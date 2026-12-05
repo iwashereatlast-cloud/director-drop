@@ -705,6 +705,10 @@ def main():
         check("the batch bar + rpg-all control are in the page",
               "batch-send" in page and "rpgall-go" in page
               and "selbox" in page, "")
+        check("batch-send opens a popup modal (per-toon results + selected "
+              "feed) like the toon modal",
+              "batch-modal" in page and "openBatchModal" in page
+              and "batch-feed" in page, "")
         check("map column removed; gold column + leader-name group cell added",
               "h-map" not in page and "h-gold" in page
               and "function goldCell" in page and "function groupCell" in page,

@@ -1998,6 +1998,7 @@ letter-spacing:.06em;color:var(--dim);margin-bottom:6px}
     </tr></thead><tbody></tbody></table>
     <div id="warnings" style="margin:6px 0"></div>
     <div id="toon-modal" class="modal" style="display:none"><div class="box" id="toon-modal-box"></div></div>
+    <div id="batch-modal" class="modal" style="display:none"><div class="box" id="batch-modal-box"></div></div>
     <p class="note" id="bots-note"></p>
   </section>
   <section class="panel" id="panel-feed">
@@ -2739,12 +2740,34 @@ document.addEventListener('change',e=>{
     _saveSel(); $('batch-count').textContent=selBots.size;
   }
 });
+function openBatchModal(cmd,results){
+  const box=$('batch-modal-box');
+  box.innerHTML='<h3>batch: '+esc(cmd)+'</h3>'
+    +'<div class="meta">'+results.length+' toons selected</div>'
+    +'<div>'+results.map(r=>'<div>'+(r.status==='sent'?'<span class="on">':'<span class="err">')
+      +esc(r.bot)+': '+esc(r.status)+'</span> <span class="note">'+esc(r.detail||'')+'</span></div>').join('')+'</div>'
+    +'<div class="sect"><b>chat with selected</b><div id="batch-feed" style="max-height:220px;overflow-y:auto;background:#10141a;border:1px solid var(--line);padding:4px;font:12px monospace;white-space:pre-wrap"></div></div>'
+    +'<div style="margin-top:8px"><button id="batch-close">close</button></div>';
+  $('batch-modal').style.display='flex';
+  $('batch-modal').onclick=(e)=>{if(e.target.id==='batch-modal')$('batch-modal').style.display='none'};
+  $('batch-close').onclick=()=>$('batch-modal').style.display='none';
+  const render=()=>{
+    const el=$('batch-feed'); if(!el)return;
+    const rows=feedBuf.filter(x=>{const t=x.target||'',s2=x.sender||'';
+      return selBots.has(t)||selBots.has(s2);}).slice(-60);
+    el.textContent=rows.length?rows.map(x=>x.ts+' '+(x.direction||'')+' '+(x.sender||'')+' -> '+(x.target||'')+': '+(x.command||x.raw_line||'')).join(NL):'(no traffic yet from selected toons)';
+  };
+  render(); if(window._batchFeedTimer)clearInterval(window._batchFeedTimer);
+  window._batchFeedTimer=setInterval(render,2500);
+}
 $('batch-send').onclick=async()=>{
   const out=$('batch-out');
   if(!selBots.size){out.textContent='select toons first (checkboxes)';return}
-  const r=await jpost('/api/mission',{bot:'ALL',op:'rawall',
-    raw:$('batch-raw').value,bots:[...selBots]});
-  out.textContent=r.ok?('sent to '+r.results.filter(x=>x.status==='sent').length+'/'+r.results.length+' toons'):('REFUSED: '+((r.error||{}).message||'?'));
+  const cmd=$('batch-raw').value;
+  const r=await jpost('/api/mission',{bot:'ALL',op:'rawall',raw:cmd,bots:[...selBots]});
+  if(!(r.ok)){out.textContent='REFUSED: '+((r.error||{}).message||'?');return}
+  out.textContent='sent to '+r.results.filter(x=>x.status==='sent').length+'/'+r.results.length+' toons';
+  openBatchModal(cmd,r.results||[]);
   setTimeout(loadOverview,1500);
 };
 $('rpgall-go').onclick=async()=>{
