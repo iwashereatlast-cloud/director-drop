@@ -196,23 +196,6 @@
       "notes": "Narrate as '<bot> is travelling to <destination>' and say arrival only when the system whispers it. Confirm movement only from the system's whispers, never from the order alone. If the master names a town directly, use it as-is. Never narrate HOW the system moves the bot."
     },
     {
-      "id": "walk",
-      "keywords": [
-        "walk",
-        "on foot",
-        "march",
-        "ground"
-      ],
-      "when": "the master explicitly wants the bot to WALK to a destination (ground march)",
-      "orders": [
-        {
-          "cmd": "walk <destination>",
-          "note": "ground-only variant of travel - the system hop-marches the whole way"
-        }
-      ],
-      "notes": "Use only when the master explicitly wants the bot to walk; otherwise 'travel' is faster."
-    },
-    {
       "id": "harbormaster_boat",
       "keywords": [
         "boat",

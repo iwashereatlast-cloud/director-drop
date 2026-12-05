@@ -158,9 +158,9 @@ INSERT INTO acore_characters.item_instance VALUES
   (9004, 2950), (9005, 2951), (9006, 2952), (9007, 2953), (9008, 2951);
 INSERT INTO acore_characters.character_inventory VALUES
   (20, 0, 19, 9004),    -- equipped bag: Small Brown Pouch (8 slots)
-  (20, 0, 39, 9005),    -- backpack: Rough Stone
-  (20, 0, 40, 9006),    -- backpack: Linen Cloth
-  (20, 0, 41, 9007),    -- backpack: Chestnut Mare Bridle (mount item)
+  (20, 0, 23, 9005),    -- backpack: Rough Stone
+  (20, 0, 24, 9006),    -- backpack: Linen Cloth
+  (20, 0, 25, 9007),    -- backpack: Chestnut Mare Bridle (mount item)
   (20, 9004, 0, 9008);  -- INSIDE the pouch: Rough Stone
 
 CREATE TABLE acore_characters.character_talent (

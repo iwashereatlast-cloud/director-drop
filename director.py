@@ -176,7 +176,7 @@ WHITELIST = ("nc", "co", "cs", "gb", "sendmail", "summon", "talents",
              "quests", "share", "leave",
              "trainer", "craft",
              "c", "ll", "loot all", "ue", "de", "spells", "help",
-             "farmzone", "farm", "vendor", "s vendor", "travel", "walk",
+             "farmzone", "farm", "vendor", "s vendor", "travel",
              "revive", "flee", "runaway", "max dps", "save mana", "focus heal",
              "attackers", "target", "formation", "stance", "rti", "ready",
              "pull", "tank attack", "wait for attack time", "wipe", "rebuff",
@@ -327,7 +327,7 @@ Core rules:
 - Only name bots from the live roster (the system validates it against the live roster from the DB service and skips others).
 - cmd is a whisper-bot command WITHOUT any leading slash, e.g. "nc -new rpg,+grind,-follow".
 - Allowed command prefixes: %(wl)s.
-- Mission orders (validated separately from the prefix list, always available): "travel <destination>" (the system moves the bot to a named location), "farm <destination>" (the system moves it there AND keeps it gathering - herbs/ore), "walk <destination>" (ground march).
+- Mission orders (validated separately from the prefix list, always available): "travel <destination>" (the system moves the bot to a named location), "farm <destination>" (the system moves it there AND keeps it gathering - herbs/ore), "travel <destination>" only (walk removed 2026-12-05).
 - RECIPES: for any TASK the master asks for (travel, farming, leveling, silent bots, groups, casting, presence, coming to you, boats), attach query {"query":"recipes","text":"<the master's words>"} FIRST - the results return the exact command structures, zone translation table and gotchas for the matched skills. Use them verbatim; do not improvise command shapes. If nothing matches, fall back to these core rules and say what you lack.
 - DB facts: attach "queries": [{"query": "<name>", "bot": "<bot name>"}] (max 3) when you need facts you lack - the system runs them read-only and re-asks you; that first reply is provisional and NOT sent. Queries: location (last-flushed map/zone), quest (active quests), money, skills, bags, played, raid, strategies (LIVE strategy read-back), dest (coordinates of a named location), mats (where a material spawns), live (real-time position), recipes (the library sweep). Each result carries a queried_at time and a staleness caveat - respect both.
 - Use cmd "bot add" to log an OFFLINE unit in, "bot remove" to log an ONLINE unit out (server commands from Leo). Use "bot": "ALL" to apply one cmd to every watched unit at once (never hand-play toons, never Leo).
@@ -817,34 +817,12 @@ def _tele_canonical(name):
 # 100yd orders were NORMAL). So the director owns the persistence loop:
 # stand the bot down, chain hops inside the pathfinder budget, poll the live
 # position, re-issue on stall, restore + report on arrival.
-WALK_HOP = float(os.environ.get("DIRECTOR_WALK_HOP", "200"))
-WALK_TICK = float(os.environ.get("DIRECTOR_WALK_TICK", "8"))
-WALK_STALL = int(os.environ.get("DIRECTOR_WALK_STALL", "3"))
-WALK_MAX = float(os.environ.get("DIRECTOR_WALK_MAX", "1800"))
-FARM_REFRESH = int(os.environ.get("DIRECTOR_FARM_REFRESH", "600"))
-FARM_MAX = float(os.environ.get("DIRECTOR_FARM_MAX", "0"))
-WALK_ARRIVE = 60.0
-PATH_DIRECT = float(os.environ.get("DIRECTOR_PATH_DIRECT", "290"))
-# ^ within one pathfinder search (~296yd smooth-path cap, per the mod's own
-#   MoveFarTo comments) a DIRECT 'go <target>' order pathfinds properly around
-#   city geometry (ramps, canals). Hops are only for distances beyond that - a
-#   straight-line hop point inside a city lands across canals and walks the
-#   bot the wrong way (live 2026-11-10: Stormwind bank -> FM sent Golbez to
-#   the flower shop side instead of up the ramp)
-# ONE lease registry: bot -> {kind, name, pid, ts}, kind in
-# ("walk", "travel", "farm"). One mission per bot, ever - the missions and
-# validate() all go through this (the old _WALKING/_FARMING pair was the
-# same concept split in two). FILE-BACKED (flock + JSON) so every process
-# that launches missions shares it - the daemon AND the web-gui's
-# submit_orders seam (roadmap web-gui/2 contract, 2026-11-13). A holder is
-# only live while its pid lives: a crashed/restarted owner leaves a stale
-# entry that reads prune instead of blocking the bot forever (the old
-# in-memory dict could not even see a restart - a daemon restart silently
-# forgot every lease, which was a double-mission hole).
 LEASES_FILE = os.environ.get("DIRECTOR_LEASES_FILE",
                              os.path.expanduser("~/.director-leases.json"))
 
-
+FARM_REFRESH = int(os.environ.get("DIRECTOR_FARM_REFRESH", "600"))
+FARM_MAX = float(os.environ.get("DIRECTOR_FARM_MAX", "0"))
+PATH_DIRECT = float(os.environ.get("DIRECTOR_PATH_DIRECT", "290"))
 def _pid_alive(pid):
     try:
         os.kill(pid, 0)
@@ -898,7 +876,7 @@ def _lease_kind(bot):
 
 
 _LEASE_VERBS = {"farm": "farming in", "travel": "travelling to",
-                "walk": "marching to", "vendor": "selling in"}
+                "vendor": "selling in"}
 
 def _lease_busy(bot):
     """The refusal message naming what the bot is actually doing, or None."""
@@ -931,85 +909,10 @@ MISSION_EVIDENCE = {
     "travel": "live position within 500yd of the game_tele point, right map",
     "farm":   "same as travel, then the keeper's re-arm sends (3 failures stop) "
               "and the drift watchdog re-verifies the position every cycle",
-    "walk":   "live position progressing toward the target on every tick",
     "vendor": "same as travel; the sell whisper itself is fire-and-forget "
               "(no read-back proof exists for sells yet - the bags flag "
               "clears when the character save flushes)",
 }
-
-
-def _next_hop(px, py, tx, ty):
-    """Next order toward the target. Within PATH_DIRECT yards the target is
-    ordered DIRECTLY (one pathfinder search routes it around ramps/canals);
-    beyond that, a straight-line hop capped at WALK_HOP. Returns
-    (hx, hy, remaining_distance)."""
-    dx, dy = tx - px, ty - py
-    dist = (dx * dx + dy * dy) ** 0.5
-    if dist <= PATH_DIRECT:
-        return tx, ty, dist
-    return (px + dx / dist * WALK_HOP, py + dy / dist * WALK_HOP, dist)
-
-
-def _walk_mission(bot, tx, ty, tmap, name, master, restore=None):
-    """March one bot to (tx, ty) on map tmap. Runs in its own thread and
-    reports to the master through the normal whisper path."""
-    try:
-        for c in ("nc -new rpg,-grind,-gather,-follow",):
-            try:
-                send_order(bot, c)
-            except Exception:
-                pass
-            time.sleep(1)
-        t0 = time.time()
-        stalled = 0
-        while time.time() - t0 < WALK_MAX:
-            pos = _live_position(bot)
-            if not pos:
-                stalled += 1
-                if stalled >= 2 * WALK_STALL:
-                    say(master, "%s went silent on the march to %s - I stopped "
-                                "the march; whisper me to retry." % (bot, name))
-                    return
-                time.sleep(WALK_TICK)
-                continue
-            if pos[3] != tmap:
-                say(master, "%s is on map %d - %s is on map %d; that needs a "
-                            "boat or zeppelin, not a march." % (bot, pos[3], name, tmap))
-                return
-            hx, hy, dist = _next_hop(pos[0], pos[1], tx, ty)
-            if dist <= WALK_ARRIVE:
-                for c in (restore or ("nc -new rpg,-grind,-quest,-gather,-follow",)):
-                    try:
-                        send_order(bot, c)
-                    except Exception as e:
-                        print("daemon: walk restore failed for %s: %s" % (bot, e))
-                say(master, "%s has arrived at %s." % (bot, name))
-                print("daemon: walk %s -> %s: arrived (%.0fs)" % (bot, name, time.time() - t0))
-                return
-            try:
-                send_order(bot, "go %.1f;%.1f" % (hx, hy))
-            except Exception as e:
-                print("daemon: walk hop send failed for %s: %s" % (bot, e))
-            time.sleep(WALK_TICK)
-            new = _live_position(bot)
-            if new and abs(new[0] - pos[0]) + abs(new[1] - pos[1]) > 5:
-                stalled = 0
-            else:
-                stalled += 1
-                if stalled >= WALK_STALL:
-                    say(master, "%s got stuck on the way to %s - I stopped the "
-                                "march at %s. The ground there may be "
-                                "unpathable." % (bot, name, pos[4] or pos[:2]))
-                    return
-        say(master, "%s did not reach %s within %.0f minutes - march timed "
-                    "out. I left them standing; whisper me to retry." % (bot, name, WALK_MAX / 60))
-    except Exception as e:
-        try:
-            say(master, "the march of %s to %s failed: %s" % (bot, name, e))
-        except Exception:
-            pass
-    finally:
-        _release_lease(bot)
 
 
 def _sidestep_probe(bot, pos, tx, ty):
@@ -1032,6 +935,7 @@ def _sidestep_probe(bot, pos, tx, ty):
         if new and abs(new[0] - pos[0]) + abs(new[1] - pos[1]) > 5:
             return new
     return None
+
 
 
 
@@ -1531,13 +1435,12 @@ def _vendor_mission(bot, tx, ty, tmap, name, master):
 
 
 def _start_walk(o, master):
-    """Launch (or refuse) the mission for a validated walk/travel/farm order.
-    'travel' is the teleport mission; 'walk' is the ground march; 'farm' is
-    the teleport + gather-keeper."""
+    """Launch (or refuse) the mission for a validated travel/farm order.
+    'travel' is the teleport mission; 'farm' is teleport + gather-keeper.
+    (the ground-march 'walk' mission was removed 2026-12-05 as zombie code)"""
     (tx, ty, tmap), name = o["_walk"]
     kind = ("farm" if o.get("_farm") else
-            "vendor" if o.get("_vendor") else
-            "travel" if o.get("_travel") else "walk")
+            "vendor" if o.get("_vendor") else "travel")
     err = _take_lease(o["bot"], kind, name)
     if err:
         return err
@@ -1556,7 +1459,7 @@ def _start_walk(o, master):
                          args=(o["bot"], tx, ty, tmap, name, master),
                          daemon=True).start()
         return None
-    mission = _travel_mission if o.get("_travel") else _walk_mission
+    mission = _travel_mission   # walk mission removed 2026-12-05 (zombie: ground-march nc pushes)
     threading.Thread(target=mission,
                      args=(o["bot"], tx, ty, tmap, name, master), daemon=True).start()
     return None
@@ -1647,79 +1550,18 @@ def roster_text(bots):
 
 
 def llm(messages):
-    """One Ollama chat call. Output carries a runaway brake (num_predict):
-    live 2026-11-10 one turn spiralled to 16,938 generated tokens at 144 t/s
-    and ate the whole 120s timeout, while a healthy trace is ~940 tokens.
-    Thinking stays ON by default (DIRECTOR_THINKING=0 opts out via
-    "think": false); if the server rejects the field, retry once without it."""
-    # keep_alive keeps the model resident on the GPU between whispers -
-    # default Ollama unloads after 5m idle, and the reload is most of the
-    # 20s first-reply latency. DIRECTOR_KEEP_ALIVE=-1 = never unload.
-    _ka = os.environ.get("DIRECTOR_KEEP_ALIVE", "60m")
-    try:
-        keep_alive = int(_ka)          # "-1"/"3600" -> JSON number (Ollama: negative = forever)
-    except ValueError:
-        keep_alive = _ka               # "60m"/"24h" -> duration string
-    opts = {"temperature": TEMPERATURE, "repeat_penalty": REPEAT_PENALTY,
-            "top_k": TOP_K, "top_p": TOP_P}
-    if MAX_TOKENS > 0:
-        opts["num_predict"] = MAX_TOKENS
-    body = {"model": MODEL, "messages": messages, "stream": False,
-            "options": opts, "keep_alive": keep_alive}
-    if not THINKING:
-        body["think"] = False
-    try:
-        return _ollama_chat(body)
-    except urllib.error.HTTPError as e:
-        detail = b""
-        try:
-            detail = e.read()
-        except Exception:
-            pass
-        if "think" in body and b"think" in detail.lower():
-            print("daemon: ollama rejected the think flag (%s) - retrying without it"
-                  % detail[:120])
-            del body["think"]
-            return _ollama_chat(body)
-        raise
-
-
-def _ollama_chat(body):
-    req = urllib.request.Request(OLLAMA + "/api/chat",
-                                 data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=LLM_TIMEOUT) as r:
-        resp = json.loads(r.read())
-    m = resp["message"]
-    if DEBUG:
-        th = (m.get("thinking") or "").strip()
-        if th:
-            print("daemon: thinking: %s" % th[:600].replace("\n", " "))
-    content = (m.get("content") or "").strip()
-    if content:
-        return content
-    # thinking models sometimes put the whole answer in the thinking channel
-    # and emit no content (live 2026-11-10: empty content, done_reason=stop,
-    # while the CoT held the planned JSON). Recover the fenced JSON instead of
-    # reporting an empty reply to the master.
-    th = m.get("thinking") or ""
-    fence = _extract_json(th)
-    if fence:
-        print("daemon: empty content but the thinking held the answer - "
-              "extracting the fenced JSON")
-        return fence
-    if resp.get("done_reason") == "length":
-        print("daemon: llm hit the %s-token brake mid-generation "
-              "(done_reason=length) - a spiral, capped" % MAX_TOKENS)
-        # the TAIL of the thinking shows what the model was stuck repeating -
-        # the tuning instrument for spiral diagnosis (owner 2026-11-11:
-        # "tuning the LLM thinking is the most important thing")
-        if th:
-            print("daemon: spiral tail: %s" % th[-600:].replace("\n", " "))
-    return ""
+    # LLM inference REMOVED 2026-12-05 (zombie). No ollama traffic, ever.
+    return '{"reply": "LLM disabled on this build - use the web GUI or botcmd.", "orders": []}'
 
 
 def llm_retry(messages, notify=None):
+    # LLM inference REMOVED 2026-12-05 (zombie: the owner drives everything
+    # through the GUI/botcmd now). Stub returns a canned empty-order reply
+    # so the turn machinery and pins stay intact without any GPU traffic.
+    return '{"reply": "LLM disabled on this build - use the web GUI or botcmd.", "orders": []}'
+
+
+def _llm_retry_REMOVED(messages, notify=None):
     """llm() with a single retry on empty output - some models occasionally
     return '' (seen live 2026-11-05); an empty reply must not look like silence.
     `notify` (daemon whisper turns only) fires once if the whole turn exceeds
@@ -1995,7 +1837,7 @@ def validate(order, bots):
         # the mission orders.
         return ("SKIP %s: bare 'go' orders are mission-internal; order "
                 "'travel <destination>' (teleport), 'farm <destination>' "
-                "(travel + keep gathering) or 'walk <destination>' "
+                "(travel + keep gathering) "
                 "(ground) instead" % bot)
     if bot.strip().lower() in HANDPLAY and not cmd.startswith("bot remove"):
         return ("SKIP %s: hand-play toon, never commanded or brought "
@@ -2125,11 +1967,14 @@ def validate(order, bots):
         order["_vendor"] = True
         order["_walk"] = (coords, _tele_canonical(dest) or dest)
         return None
-    if low == "walk" or low.startswith("walk ") or low == "travel" or low.startswith("travel "):
+    if low == "walk" or low.startswith("walk "):
+        return ("SKIP %s: the ground-march 'walk' mission was removed "
+                "(2026-12-05) - use 'travel <dest>' (teleport) instead" % bot)
+    if low == "travel" or low.startswith("travel "):
         dest = cmd.strip().split(" ", 1)[1].strip() if " " in cmd.strip() else ""
         dest = ZONE_ABBREVIATIONS.get(dest.lower(), dest)
         if not dest:
-            return "SKIP %s: walk/travel needs a destination name" % bot
+            return "SKIP %s: travel needs a destination name" % bot
         canon = _resolve_dest(dest)
         coords = _tele_coords(canon) if canon else None
         if coords is None:
@@ -2281,7 +2126,7 @@ def execute(orders, bots, pace, dry, master=None):
     for o in plan:
         if "_walk" in o:
             err2 = _start_walk(o, master or o["bot"])
-            verb = "travelling" if o.get("_travel") else "marching"
+            verb = "travelling"
             print("  " + (err2 or "%s: %s -> %s" % (verb, o["bot"], o["_walk"][1])))
             continue
         try:
