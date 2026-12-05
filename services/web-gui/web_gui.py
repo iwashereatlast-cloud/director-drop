@@ -1959,6 +1959,9 @@ border-radius:8px;padding:16px;width:680px;max-width:95vw;max-height:88vh;overfl
 .modal .meta{color:var(--dim);font-size:12px;margin-bottom:10px}
 .modal .sect{margin-top:12px;padding-top:8px;border-top:1px solid var(--line)}
 .modal .sect b{display:block;font-size:11px;text-transform:uppercase;
+.batch-cols{display:flex;gap:14px;align-items:flex-start}
+#batch-modal .box{max-width:900px}
+#batch-fired div{padding:1px 0}
 letter-spacing:.06em;color:var(--dim);margin-bottom:6px}
 </style></head><body>
 <header>
@@ -1987,8 +1990,7 @@ letter-spacing:.06em;color:var(--dim);margin-bottom:6px}
     <p class="note">DB rows are last-flushed values (A3/A5 staleness). &ldquo;live&rdquo; asks chat-tunnel <code>inspect</code> for the position right now (offline truth is db-search). The group badge is Leo's group; &ldquo;group&rdquo; checks any toon's own party/raid. <b>Click a toon's name to give them a mission.</b></p>
     <div id="batch-bar" style="margin:4px 0;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
   <b>selected:</b> <span id="batch-count">0</span>
-  <input id="batch-raw" placeholder="one line to send to all selected (whisper; leading . = GM from Leo)" style="width:340px">
-  <button id="batch-send" class="warn">send to selected</button>
+  <button id="batch-cmd" class="warn">command selected&hellip;</button>
   <select id="rpgall-track"><option value="wotlk">rpg all: wotlk (&lt;80)</option><option value="tbc">rpg all: tbc (&lt;70)</option><option value="vanilla">rpg all: vanilla (&lt;60)</option></select>
   <button id="rpgall-go" class="warn">RPG ALL (fleet grind)</button>
   <span id="batch-out" class="note"></span>
@@ -2740,36 +2742,149 @@ document.addEventListener('change',e=>{
     _saveSel(); $('batch-count').textContent=selBots.size;
   }
 });
-function openBatchModal(cmd,results){
-  const box=$('batch-modal-box');
-  box.innerHTML='<h3>batch: '+esc(cmd)+'</h3>'
-    +'<div class="meta">'+results.length+' toons selected</div>'
-    +'<div>'+results.map(r=>'<div>'+(r.status==='sent'?'<span class="on">':'<span class="err">')
-      +esc(r.bot)+': '+esc(r.status)+'</span> <span class="note">'+esc(r.detail||'')+'</span></div>').join('')+'</div>'
-    +'<div class="sect"><b>chat with selected</b><div id="batch-feed" style="max-height:220px;overflow-y:auto;background:#10141a;border:1px solid var(--line);padding:4px;font:12px monospace;white-space:pre-wrap"></div></div>'
-    +'<div style="margin-top:8px"><button id="batch-close">close</button></div>';
-  $('batch-modal').style.display='flex';
-  $('batch-modal').onclick=(e)=>{if(e.target.id==='batch-modal')$('batch-modal').style.display='none'};
-  $('batch-close').onclick=()=>$('batch-modal').style.display='none';
-  const render=()=>{
-    const el=$('batch-feed'); if(!el)return;
-    const rows=feedBuf.filter(x=>{const t=x.target||'',s2=x.sender||'';
-      return selBots.has(t)||selBots.has(s2);}).slice(-60);
-    el.textContent=rows.length?rows.map(x=>x.ts+' '+(x.direction||'')+' '+(x.sender||'')+' -> '+(x.target||'')+': '+(x.command||x.raw_line||'')).join(NL):'(no traffic yet from selected toons)';
-  };
-  render(); if(window._batchFeedTimer)clearInterval(window._batchFeedTimer);
-  window._batchFeedTimer=setInterval(render,2500);
+// ---- batch command modal: the toon modal's commands, fired at every
+// selected toon, with a fired/waiting list (red=to be issued, yellow=sent,
+// green=heard back in the chat stream) beside it.
+const batchStatus={};   // name -> pending | sent | replied | failed
+const batchFiredAt={};  // name -> ms epoch of the last fire
+function evMs(x){ const t=x&&x.ts; if(t==null)return 0;
+  if(typeof t==='number')return t*1000;
+  const p=Date.parse(t); return isNaN(p)?0:p; }
+function renderFired(){
+  const el=$('batch-fired'); if(!el)return;
+  const names=[...selBots];
+  el.innerHTML=names.length?names.map(n=>{
+    const st=batchStatus[n]||'pending';
+    const col=st==='replied'?'var(--ok)':(st==='sent'?'var(--warn)':'var(--err)');
+    return '<div><span style="color:'+col+'">&#9679;</span> '+esc(n)
+      +' <span class="note">'+(st==='failed'?'FAILED':st)+'</span></div>';
+  }).join(''):'<div class="note">no toons selected</div>';
 }
-$('batch-send').onclick=async()=>{
-  const out=$('batch-out');
-  if(!selBots.size){out.textContent='select toons first (checkboxes)';return}
-  const cmd=$('batch-raw').value;
-  const r=await jpost('/api/mission',{bot:'ALL',op:'rawall',raw:cmd,bots:[...selBots]});
-  if(!(r.ok)){out.textContent='REFUSED: '+((r.error||{}).message||'?');return}
-  out.textContent='sent to '+r.results.filter(x=>x.status==='sent').length+'/'+r.results.length+' toons';
-  openBatchModal(cmd,r.results||[]);
-  setTimeout(loadOverview,1500);
-};
+async function batchFire(op,extra){
+  const bots=[...selBots];
+  if(!bots.length)return;
+  for(const b of bots){batchStatus[b]='pending';batchFiredAt[b]=Date.now();}
+  renderFired();
+  if(op==='raw'){
+    const r=await jpost('/api/mission',{bot:'ALL',op:'rawall',
+      raw:(extra||{}).raw,bots:bots});
+    const res=r.results||[];
+    for(const x of res) batchStatus[x.bot]=x.status==='sent'?'sent':'failed';
+    if(!r.ok&&!res.length) for(const b of bots) batchStatus[b]='failed';
+  }else{
+    await Promise.all(bots.map(async b=>{
+      try{
+        const r=await jpost('/api/mission',Object.assign({bot:b,op:op},extra||{}));
+        batchStatus[b]=r.ok?'sent':'failed';
+      }catch(e){ batchStatus[b]='failed'; }
+    }));
+  }
+  renderFired(); setTimeout(loadOverview,1500);
+}
+function batchReplyPoll(){
+  // green = the bot actually answered: any received stream event from it
+  // at/after the last fire time (1.5s slack for clock shape differences)
+  if(!$('batch-modal')||$('batch-modal').style.display!=='flex')return;
+  let changed=false;
+  for(const b of Object.keys(batchFiredAt)){
+    const st=batchStatus[b];
+    if(st!=='sent'&&st!=='pending')continue;
+    const heard=feedBuf.some(x=>x.direction!=='sent'&&x.sender===b
+      &&evMs(x)>=batchFiredAt[b]-1500);
+    if(heard){batchStatus[b]='replied';changed=true;}
+  }
+  if(changed)renderFired();
+}
+setInterval(batchReplyPoll,2000);
+let batchDest=null;
+async function openBatchModal(){
+  const n=selBots.size;
+  if(!n){$('batch-out').textContent='select toons first (checkboxes)';return}
+  for(const b of selBots) if(!batchStatus[b]) batchStatus[b]='pending';
+  const box=$('batch-modal-box');
+  box.innerHTML='<h3>command '+n+' selected toon'+(n>1?'s':'')+'</h3>'
+    +'<div class="meta">same rails as the per-toon modal - every button fires at ALL selected toons</div>'
+    +'<div class="batch-cols"><div style="flex:1;min-width:360px">'
+    +'<div class="sect"><b>existence</b>'
+    +'<button id="b-online">bring online</button> '
+    +'<button id="b-offline">take offline</button> '
+    +'<button id="b-leave">leave party</button></div>'
+    +'<div class="sect"><b>raw to all selected</b> (Enter sends; a leading . is a GM line from Leo)'
+    +'<div><input id="b-raw" placeholder="whisper text or .playerbots ..." style="width:70%"> '
+    +'<button id="b-raw-send" class="warn">send</button> '
+    +'<span id="b-raw-out" class="note"></span></div>'
+    +'<div style="margin-top:6px"><button id="b-maint">maintenance (repair / junk / reagents)</button> '
+    +'<button id="b-status">what are you doing?</button></div></div>'
+    +'<div class="sect"><b>missions (destination required)</b>'
+    +'<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px">'
+    +'<input id="b-dest-in" placeholder="destination (game_tele), e.g. BootyBay" style="width:220px">'
+    +'<button id="b-dest-search">find</button></div>'
+    +'<div id="b-dest-list"></div><div id="b-dest-picked"></div>'
+    +'<div style="display:flex;gap:6px;flex-wrap:wrap">'
+    +'<button id="b-travel" class="warn" disabled>travel there</button> '
+    +'<button id="b-farm" class="warn" disabled>farm there</button> '
+    +'<button id="b-vendor" class="warn">vendor (sell here)</button></div></div>'
+    +'<div class="sect"><b>rpg (grind pool)</b>'
+    +'<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">'
+    +'<select id="b-lvl-track">'
+    +'<option value="wotlk">wotlk track (to 80)</option>'
+    +'<option value="tbc">tbc track (to 70)</option>'
+    +'<option value="vanilla">vanilla track (to 60)</option></select>'
+    +'<button id="b-level" class="warn">start rpg (auto zone from level)</button></div></div>'
+    +'<div class="sect"><b>states (nc-only presets)</b>'
+    +'<div style="display:flex;gap:6px;flex-wrap:wrap">'
+    +'<button id="b-gather">gather</button> '
+    +'<button id="b-leveling">leveling</button> '
+    +'<button id="b-follow">follow</button> '
+    +'<button id="b-idle">idle</button> '
+    +'<button id="b-standdown" style="background:var(--err)">stand down</button></div></div>'
+    +'</div>'
+    +'<div style="width:190px;flex:none"><b>fired / waiting</b>'
+    +'<div class="note" style="font-size:11px;margin-bottom:4px">'
+    +'<span style="color:var(--err)">&#9679;</span> to be issued '
+    +'<span style="color:var(--warn)">&#9679;</span> sent '
+    +'<span style="color:var(--ok)">&#9679;</span> heard back</div>'
+    +'<div id="batch-fired" style="max-height:440px;overflow-y:auto"></div></div>'
+    +'</div>'
+    +'<div style="margin-top:10px"><button id="batch-close">close</button> '
+    +'<span id="batch-modal-out" class="note"></span></div>';
+  $('batch-modal').style.display='flex';
+  $('batch-modal').onclick=(e)=>{if(e.target.id==='batch-modal')closeBatchModal()};
+  $('batch-close').onclick=closeBatchModal;
+  renderFired();
+  const wire=(id,op,extra)=>{const b=$(id);if(!b)return;
+    b.onclick=async()=>{b.disabled=true;const lb=b.textContent;b.textContent='firing...';
+      await batchFire(op,typeof extra==='function'?extra():extra);
+      b.textContent=lb;b.disabled=false;};};
+  wire('b-online','online'); wire('b-offline','offline'); wire('b-leave','leave');
+  wire('b-maint','maintenance'); wire('b-status','status'); wire('b-standdown','standdown');
+  wire('b-vendor','vendor',()=>({dest:batchDest||''}));
+  wire('b-travel','travel',()=>({dest:batchDest||''}));
+  wire('b-farm','farm',()=>({dest:batchDest||''}));
+  wire('b-level','rpg',()=>({dest:$('b-lvl-track').value||'wotlk'}));
+  [['b-gather','gather'],['b-leveling','leveling'],['b-follow','follow'],['b-idle','idle']]
+    .forEach(([id,p])=>wire(id,'state',{dest:p}));
+  $('b-dest-search').onclick=async()=>{
+    const q=await jpost('/api/query',{tool:'get_game_tele',params:{name:$('b-dest-in').value}});
+    $('b-dest-list').innerHTML=(q.ok&&q.rows.length)?q.rows.map(r=>'<button class="bdestbtn" data-n="'+esc(r[0])+'">'+esc(r[0])+' (map '+esc(r[1])+')</button>').join(' '):'<span class="err">'+esc((q.error||{}).message||'no match')+'</span>';
+    $('b-dest-list').querySelectorAll('.bdestbtn').forEach(b=>b.onclick=()=>{
+      batchDest=b.dataset.n;
+      $('b-dest-picked').innerHTML='destination: <b style="color:var(--warn)">'+esc(batchDest)+'</b>';
+      ['b-travel','b-farm'].forEach(id=>$(id).disabled=false);});
+  };
+  const rb=$('b-raw-send');
+  rb.onclick=async()=>{
+    const out=$('b-raw-out'); const raw=$('b-raw').value;
+    if(!raw.trim()){out.textContent='type something first';return}
+    rb.disabled=true;
+    await batchFire('raw',{raw:raw});
+    out.textContent='fired to '+selBots.size+' toon(s) - watch the list';
+    $('b-raw').value=''; rb.disabled=false;
+  };
+  $('b-raw').addEventListener('keydown',e=>{if(e.key==='Enter')rb.click();});
+}
+function closeBatchModal(){$('batch-modal').style.display='none'}
+$('batch-cmd').onclick=openBatchModal;
 $('rpgall-go').onclick=async()=>{
   const b=$('rpgall-go'); b.disabled=true;
   const r=await jpost('/api/mission',{bot:'ALL',op:'rpgall',dest:$('rpgall-track').value});
