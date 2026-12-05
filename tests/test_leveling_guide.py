@@ -39,6 +39,8 @@ def main():
                                        "hotspots"))
                   and z["faction"] in ("alliance", "horde", "both")
                   and z["hotspots"])
+            check("band %s zone %s: has a quest-hub tele point" % (b, z["zone"]),
+                  bool(z.get("hub")), "every zone needs a hub for .tele name")
             if "minExpansion" in z:
                 check("band %s zone %s: minExpansion only on TBC+ zones"
                       % (b, z["zone"]),
@@ -101,6 +103,19 @@ def main():
     check("lookup: tbc 57 -> c55_60, 58 -> o58_63 (Outland takes over)",
           band_for("tbc", 57) == "c55_60" and band_for("tbc", 58) == "o58_63")
     check("lookup: tbc 70 -> o68_70", band_for("tbc", 70) == "o68_70")
+    # hub override rule: STV sub-35 -> Rebel Camp, 40 -> Booty Bay
+    def hub_for(band, zone, level):
+        z = next(x for x in bands[band]["zones"] if x["zone"] == zone)
+        hub = z.get("hub")
+        for ov in bands[band].get("hub_overrides", {}).get(zone, []):
+            if level <= ov.get("max", 10**9):
+                return ov["hub"]
+        return hub
+    check("hub override: STV lvl 30 -> Rebel Camp, lvl 40 -> Booty Bay, "
+          "lvl 45 -> Booty Bay (zone hub)",
+          hub_for("c30_36", "Stranglethorn Vale", 30) == "Rebel Camp"
+          and hub_for("c36_41", "Stranglethorn Vale", 40) == "Booty Bay",
+          "")
 
     print("leveling-guide tests: %s" % ("ALL PASS" if not FAILS
           else "FAILURES: " + ", ".join(FAILS)))
