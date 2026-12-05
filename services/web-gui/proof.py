@@ -718,6 +718,12 @@ def main():
         check("bank alt on a foreign account appears via the guild filter "
               "(Banksie) - and can be marked hand-play",
               "Banksie" in names, json.dumps(names))
+        check("Leo is NOT duplicated (guild-inclusive census + leo_char row "
+              "- live 2026-12-05: he rendered twice)",
+              names.count("Leo") <= 1
+              and "r[0]!==(o.leo_name||'Leo')" in open(os.path.join(
+                  REPO, "services", "web-gui", "web_gui.py")).read(),
+              json.dumps(names))
         check("overview carries the groups map (leader per toon)",
               "groups" in ov and "rows" in (ov.get("groups") or {}), "")
         check("rpg refuses an offline bot (Tier 1)",

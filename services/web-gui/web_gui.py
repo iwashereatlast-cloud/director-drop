@@ -780,7 +780,7 @@ def api_overview():
                                {"account": CENSUS}),
            "wallets": db_call("get_wallets", {"account": CENSUS}),
            "census": db_call("get_online_census",
-                             {"account_like": CENSUS})}
+                             {"account_like": CENSUS, "guild": CENSUS_GUILD})}
     tr = api_truth(out["census"])
     out["truth"] = tr["truth"]
     out["world"] = api_world_uptime()
@@ -2229,7 +2229,7 @@ const row=(r)=>'<tr><td><input type="checkbox" class="selbox" data-name="'+esc(r
     tb.innerHTML=row([c[0],c[1],c[2],c[4],c[5],c[6],c[9],'']);
   }
   if(d.ok){
-    for(const r of sortRows(d.rows||[])) tb.innerHTML+=row(r);
+    for(const r of sortRows((d.rows||[]).filter(r=>r[0]!==(o.leo_name||'Leo')))) tb.innerHTML+=row(r);
     document.querySelectorAll('.selbox').forEach(b=>{b.checked=selBots.has(b.dataset.name)});
     $('batch-count').textContent=selBots.size;
     $('bots-note').textContent=(d.row_count||0)+' bot rows - '+d.caveat;
