@@ -445,6 +445,9 @@ def main():
               'id="toon-modal"' in page and '<th id="h-mission">' in page
               and '<th id="h-xphr">' in page and 'id="panic"' in page
               and 'id="fleet-online"' in page and 'id="fleet-offline"' in page
+              and 'id="leo-logout"' in page and 'id="leo-login"' in page
+              and 'id="status-sweep"' not in page
+              and 'id="db-sweep"' not in page
               and 'id="tab-audit"' in page and "Click a toon's name" in page)
         # the SERVED script must parse: Python processes the source's
         # escape sequences before the browser ever sees the bytes, so
@@ -1295,8 +1298,10 @@ def main():
               json.dumps(au1.get("entries", [])[-2:])[:200])
         # fleet all-OFFLINE = a REAL master logout (operator 2026-12-02:
         # 'if i want all the bots down, i want Leo down too, but he has
-        # to log out, not just disappear - the chat command /logout').
-        # One '/logout' line from Leo's session cascades the fleet down -
+        # to log out, not just disappear - the GM command .logout in say
+        # (live 2026-12-06: /logout slash lines are NOT executed by the
+        # headless client - they just appear in chat). One '.logout' line
+        # from Leo's session cascades the fleet down -
         # no per-bot removes, no stale-flag skips, no mid-loop crash.
         try:
             st, foff, _ = http("POST", base + "/api/mission",
@@ -1314,13 +1319,28 @@ def main():
             lines = [x.get("raw_line") or x.get("command") or ""
                      for x in (ev.get("result") or {}).get("events", [])
                      if x.get("direction") == "sent"]
-            if any(l.strip() == "/logout" for l in lines):
+            if any(l.strip() == ".logout" for l in lines):
                 logout_sent = True
                 break
-        check("fleet all-offline sends ONE /logout chat line from Leo "
-              "(master logout cascades the fleet - no per-bot removes)",
+        check("fleet all-offline sends ONE .logout chat line from Leo "
+              "(the headless client executes .logout, NOT /logout - master "
+              "logout cascades the fleet, no per-bot removes)",
               logout_sent,
-              "no /logout line in sent events")
+              "no .logout line in sent events")
+        st, llo, _ = http("POST", base + "/api/leo-logout")
+        leo_lo = False
+        for _ in range(6):
+            time.sleep(0.5)
+            st, ev, _ = http("GET", base + "/api/events?after_id=0&limit=1000")
+            if any((x.get("raw_line") or x.get("command") or "").strip()
+                   == ".logout" and x.get("direction") == "sent"
+                   and x.get("sender") == "Leo"
+                   for x in (ev.get("result") or {}).get("events", [])):
+                leo_lo = True
+                break
+        check("the 'Leo log out' button sends .logout from Leo's session",
+              st == 200 and llo.get("ok") is True and leo_lo,
+              json.dumps(llo)[:160])
         relogin = False
         for _ in range(24):
             time.sleep(0.5)
@@ -1340,7 +1360,7 @@ def main():
                 stopped = True
                 break
         check("all-offline stops the Leo SESSION unit (the headless client "
-              "does not execute /logout - live 2026-12-04) before re-login",
+              "session-stop fallback (if .logout alone did not log out the headless client) before re-login",
               stopped, "no session-stop audit entry within 12s")
 
         # --- the DB SWEEP (live 2026-12-02: logged-out bots still show
