@@ -1891,10 +1891,7 @@ letter-spacing:.06em;color:var(--dim);margin-bottom:6px}
     <p class="note">DB rows are last-flushed values (A3/A5 staleness). &ldquo;live&rdquo; asks chat-tunnel <code>inspect</code> for the position right now (offline truth is db-search). The group badge is Leo's group; &ldquo;group&rdquo; checks any toon's own party/raid. <b>Click a toon's name to give them a mission.</b></p>
     <div id="batch-bar" style="margin:4px 0;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
   <b>selected:</b> <span id="batch-count">0</span>
-  <button id="sel-toggle" title="select every toon in the table, or deselect all">select all</button>
   <button id="batch-cmd" class="warn">command selected&hellip;</button>
-  <select id="rpgall-track"><option value="wotlk">rpg all: wotlk (&lt;80)</option><option value="tbc">rpg all: tbc (&lt;70)</option><option value="vanilla">rpg all: vanilla (&lt;60)</option></select>
-  <button id="rpgall-go" class="warn">RPG ALL (fleet grind)</button>
   <span id="batch-out" class="note"></span>
 </div>
 <table id="bots"><thead><tr>
@@ -2139,7 +2136,6 @@ const row=(r)=>'<tr><td><input type="checkbox" class="selbox" data-name="'+esc(r
     const sboxes=[...document.querySelectorAll('.selbox')];
     const sall=sboxes.length>0&&sboxes.every(b=>selBots.has(b.dataset.name));
     $('sel-all').checked=sall;
-    $('sel-toggle').textContent=sall?'deselect all':'select all';
     $('bots-note').textContent=(d.row_count||0)+' bot rows - '+d.caveat;
   if(o.live_silent){
     const ws=(o.world||{}).state==='silent'
@@ -2646,18 +2642,20 @@ document.addEventListener('change',e=>{
     document.querySelectorAll('.selbox').forEach(b=>{b.checked=e.target.checked;
       e.target.checked?selBots.add(b.dataset.name):selBots.delete(b.dataset.name);});
     _saveSel(); $('batch-count').textContent=selBots.size;
-    $('sel-toggle').textContent=e.target.checked?'deselect all':'select all';
   }
 });
-// select/deselect-all button above the table: toggles every listed toon
-$('sel-toggle').onclick=()=>{
+// select/deselect-all lives INSIDE the batch modal (wired in openBatchModal
+// as #b-sel-toggle) - the static page has no sel-toggle element any more
+function selToggleAll(){
   const boxes=[...document.querySelectorAll('.selbox')];
   const all=boxes.length>0&&boxes.every(b=>selBots.has(b.dataset.name));
   boxes.forEach(b=>{b.checked=!all; !all?selBots.add(b.dataset.name):selBots.delete(b.dataset.name);});
-  $('sel-all').checked=!all;
+  const sa=$('sel-all'); if(sa)sa.checked=!all;
   _saveSel(); $('batch-count').textContent=selBots.size;
-  $('sel-toggle').textContent=!all?'deselect all':'select all';
-};
+  const bt=$('b-sel-toggle'); if(bt)bt.textContent=!all?'deselect all':'select all';
+  const bc=$('b-sel-count'); if(bc)bc.textContent=selBots.size+' selected';
+  renderFired();
+}
 // ---- batch command modal: the toon modal's commands, fired at every
 // selected toon, with a fired/waiting list (red=to be issued, yellow=sent,
 // green=heard back in the chat stream) beside it.
@@ -2737,12 +2735,17 @@ setInterval(batchReplyPoll,2000);
 let batchDest=null;
 async function openBatchModal(){
   const n=selBots.size;
-  if(!n){$('batch-out').textContent='select toons first (checkboxes)';return}
   for(const b of selBots) if(!batchStatus[b]) batchStatus[b]='pending';
   const box=$('batch-modal-box');
-  box.innerHTML='<h3>command '+n+' selected toon'+(n>1?'s':'')+'</h3>'
+  box.innerHTML='<h3>command selected toons</h3>'
     +'<div class="meta">same rails as the per-toon modal - every button fires at ALL selected toons</div>'
-    +'<div class="batch-cols">'
+    +'<div class="sect"><b>selection</b> '
+    +'<button id="b-sel-toggle">'+(n?'deselect all':'select all')+'</button> '
+    +'<span id="b-sel-count" class="note">'+n+' selected</span> &middot; '
+    +'<select id="rpgall-track"><option value="wotlk">rpg all: wotlk (&lt;80)</option><option value="tbc">rpg all: tbc (&lt;70)</option><option value="vanilla">rpg all: vanilla (&lt;60)</option></select> '
+    +'<button id="rpgall-go" class="warn">RPG ALL (fleet grind)</button> '
+    +'<span id="b-rpgall-out" class="note"></span></div>'
+    +'<div class="batch-cols">',
     +'<div style="width:190px;flex:none"><b>fired / waiting</b>'
     +'<div class="note" style="font-size:11px;margin-bottom:4px">'
     +'<span style="color:var(--err)">&#9679;</span> to be issued '
@@ -2827,18 +2830,25 @@ async function openBatchModal(){
     $('b-raw').value=''; rb.disabled=false;
   };
   $('b-raw').addEventListener('keydown',e=>{if(e.key==='Enter')rb.click();});
+  const bst=$('b-sel-toggle'); if(bst) bst.onclick=selToggleAll;
+  wireRpgAll($('b-rpgall-out')||$('batch-out'));
 }
 function closeBatchModal(){$('batch-modal').style.display='none';
   if(window._batchFeedTimer){clearInterval(window._batchFeedTimer);window._batchFeedTimer=null;}}
 $('batch-cmd').onclick=openBatchModal;
-$('rpgall-go').onclick=async()=>{
-  const b=$('rpgall-go'); b.disabled=true;
-  const r=await jpost('/api/mission',{bot:'ALL',op:'rpgall',dest:$('rpgall-track').value});
-  $('batch-out').textContent=r.ok
-    ?('fleet grind ['+r.track+'] started on '+r.toons.length+' sub-'+r.cap+' toons (job '+r.job+' - progress in the audit tab)')
-    :('REFUSED: '+((r.error||{}).message||'?'));
-  b.disabled=false; setTimeout(loadOverview,2000);
-};
+// rpgall-go lives INSIDE the batch modal now (wired in openBatchModal) - no
+// top-level binding: the element does not exist in the static page any more
+function wireRpgAll(outEl){
+  const b=$('rpgall-go'); if(!b)return;
+  b.onclick=async()=>{
+    b.disabled=true;
+    const r=await jpost('/api/mission',{bot:'ALL',op:'rpgall',dest:$('rpgall-track').value});
+    outEl.textContent=r.ok
+      ?('fleet grind ['+r.track+'] started on '+r.toons.length+' sub-'+r.cap+' toons (job '+r.job+' - progress in the audit tab)')
+      :('REFUSED: '+((r.error||{}).message||'?'));
+    b.disabled=false; setTimeout(loadOverview,2000);
+  };
+}
 
 async function loadWarnings(){
   let w; try{ w=await jget('/api/warnings') }
