@@ -37,6 +37,7 @@ import json
 import os
 import shutil
 import threading
+import re
 import socket
 import sqlite3
 import subprocess
@@ -483,6 +484,11 @@ def main():
               "#sel-all, the next render threw, toon popups went dead)",
               "if(t.querySelector('input'))return" in sjs
               and "if(sa) sa.checked=sall" in sjs, "")
+        check("no comma-terminated string concatenation in the page script "
+              "(live bug #210: a trailing comma after batch-cols truncated "
+              "the batch modal HTML - the rest became dead expressions, so "
+              "no commands/chat/fired list rendered)",
+              not re.search(r"\\+'[^']*'>,$", sjs, re.M), "")
         check("the bags cell colors by fullness (red >=80%, orange >=60%, "
               "green below)",
               "full>=0.8" in sjs and "full>=0.6" in sjs

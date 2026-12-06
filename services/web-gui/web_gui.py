@@ -2751,7 +2751,7 @@ async function openBatchModal(){
     +'<select id="rpgall-track"><option value="wotlk">rpg all: wotlk (&lt;80)</option><option value="tbc">rpg all: tbc (&lt;70)</option><option value="vanilla">rpg all: vanilla (&lt;60)</option></select> '
     +'<button id="rpgall-go" class="warn">RPG ALL (fleet grind)</button> '
     +'<span id="b-rpgall-out" class="note"></span></div>'
-    +'<div class="batch-cols">',
+    +'<div class="batch-cols">'
     +'<div style="width:190px;flex:none"><b>fired / waiting</b>'
     +'<div class="note" style="font-size:11px;margin-bottom:4px">'
     +'<span style="color:var(--err)">&#9679;</span> to be issued '
