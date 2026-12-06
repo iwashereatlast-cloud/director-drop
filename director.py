@@ -2433,211 +2433,33 @@ def _presence_facts(cfg):
     wanted = 1 if (int(cfg["ON_H"]) <= hour < int(cfg["OFF_H"])) or group_on else 0
     return leo, group_on, wanted, _svc_state()
 
-def _hb_condition(facts, state):
-    """What (if anything) needs the LLM's attention this tick.
-    ("", False) = nothing; (text, True) = state change (fires immediately);
-    (text, False) = standing alarm (re-fires rate-limited)."""
-    leo, group_on, wanted, svc, new_errors = facts
-    sig = (leo, svc, wanted)
-    if state.get("prev_sig") is None:
-        state["prev_sig"] = sig
-        state["off_streak"] = 0
-        return "", False
-    if sig != state["prev_sig"]:
-        state["prev_sig"] = sig
-        state["off_streak"] = 0
-        return ("state change (Leo online flag %d, leo service '%s', wanted %d)" % sig,
-                True)
-    if new_errors:
-        # a bot errored since the last tick - the LLM decides what to do about
-        # it (revive/remaster/ignore); this thread only reports the fact
-        return ("%d new bot error whisper(s) surfaced (see below)" % new_errors,
-                True)
-    if wanted and svc != "active":
-        return ("wanted-online (policy hours / group) but leo service is '%s'" % svc,
-                False)
-    if wanted and svc == "active" and leo == 0:
-        state["off_streak"] = state.get("off_streak", 0) + 1
-        if state["off_streak"] >= 2:
-            state["off_streak"] = 0
-            return ("leo service active but server says Leo offline twice "
-                    "(zombie candidate)", False)
-    return "", False
-
-HB_MIN_INTERVAL = 300.0   # a standing alarm re-notifies at most every 5 min
-LONER = int(os.environ.get("DIRECTOR_LONER", "1"))
-PATROL = int(os.environ.get("DIRECTOR_PATROL", "1"))
-PATROL_MINS = float(os.environ.get("DIRECTOR_PATROL_MINS", "3"))
-HB_CONV = []              # heartbeat conversation (system prompt added lazily)
-
-def _hb_system(cfg):
-    return (
-        "You are the operator's single brain for this WoW bot server (Leo is "
-        "your voice in-game). This is an AUTOMATED PRESENCE HEARTBEAT: no human "
-        "sent this. You decide what to do about Leo's presence and the bots. "
-        "Standing operator policy: Leo should be online during hours %s-%s "
-        "server time, or whenever any of the hand-play toons (%s) is online; "
-        "outside that Leo stays logged out. After Leo logs in, freshly "
-        "logged-in bots AUTO-JOIN his group (hurting XP) - clear them with "
-        "whisper 'leave' orders, and bring bots online with the ritual recipe "
-        "below. Ritual recipe: master cmds 'bot addaccount <account>' for %s "
-        "plus 'bot add <name>' for %s. Reply with your JSON object as usual; "
-        "reply is ignored (no human reads it), only orders act. Service "
-        "control order: {\"service\": \"leo\", \"cmd\": \"start\"} with cmd one "
-        "of start|stop|restart - use it instead of whisper orders for Leo's "
-        "own session. Orders from heartbeats execute immediately (validated); "
-        "if nothing needs doing, return empty orders."
-        % (cfg["ON_H"], cfg["OFF_H"], cfg["GROUP"],
-           " ".join(str(cfg["RITUAL_ACCOUNTS"]).split()),
-           " ".join(str(cfg["RITUAL_BOTS"]).split())))
-
-def _hb_msg(facts, cond, cfg):
-    leo, group_on, wanted, svc, new_errors = facts
-    members = []
-    try:
-        members = group_members(LEO)
-    except Exception:
-        pass
-    lines = ["PRESENCE HEARTBEAT - attention needed: %s" % cond,
-             "Leo online flag: %d" % leo,
-             "leo service: %s" % svc,
-             "hour policy wanted-online: %s (hand-play group online: %d)" % (wanted, group_on)]
-    if members:
-        lines.append("Leo's current group members: %s" % ", ".join(members))
-    if BOTFB:
-        lines.append("Recent bot error whispers: %s" % "; ".join(BOTFB[-3:]))
-    return "\n".join(lines)
-
-def _hb_exec_service(order):
-    svc = str(order.get("service", ""))
-    cmd = str(order.get("cmd", ""))
-    if svc != "leo" or cmd not in ("start", "stop", "restart"):
-        return "SKIP: bad service order %r (only leo start|stop|restart)" % order
-    subprocess.run(["systemctl", "--user", cmd, "leo"], capture_output=True)
-    with open(AUDIT, "a") as f:
-        f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + "HB SERVICE %s %s\n" % (cmd, svc))
-    return "service %s %s executed" % (cmd, svc)
-
-def _hb_turn(facts, cond, cfg):
-    global HB_CONV
-    if not HB_CONV:
-        HB_CONV = [{"role": "system", "content": _hb_system(cfg)}]
-    HB_CONV.append({"role": "user", "content": _hb_msg(facts, cond, cfg)})
-    raw = llm_retry(HB_CONV)
-    HB_CONV.append({"role": "assistant", "content": raw})
-    del HB_CONV[1:-8]
-    obj = parse_orders(raw)
-    orders = obj.get("orders") or []
-    svc_orders = [o for o in orders if isinstance(o, dict) and "service" in o]
-    bot_orders = [o for o in orders if isinstance(o, dict) and "service" not in o]
-    print("presence heartbeat: %s | LLM orders: %d bot, %d service"
-          % (cond, len(bot_orders), len(svc_orders)))
-    for o in svc_orders:
-        print("presence heartbeat: %s" % _hb_exec_service(o))
-    if bot_orders:
-        sent = execute(bot_orders, census(), 1.0, dry=False)
-        print("presence heartbeat: executed %d bot order(s)" % (len(sent) if sent else 0))
-
-def _patrol(state):
-    """Standing policy (owner 2026-11-13: 'check every few minutes if a toon
-    is offline, bring it online and tell it to level'): the fleet stays
-    online and grinding. Evidence-based two-phase - an offline unit gets
-    'bot add' this round; the grind arm goes out only AFTER census confirms
-    the unit is in world (a whisper sent before login lands nowhere). Units
-    with an active mission lease are left alone (their mission owns them),
-    and so are hand-play toons and shell accounts. The grind arm is sent
-    ONLY to units the patrol itself brought online - the rest of the fleet is
-    never touched."""
-    if time.time() - state.get("last_patrol", 0) < PATROL_MINS * 60:
-        return
-    state["last_patrol"] = time.time()
-    try:
-        bots = census(online_only=False)
-    except Exception:
-        return
-    shell_pfx = SHELL_ACCOUNT.lower().rstrip("%")
-    pending = state.setdefault("pending_arms", set())
-    adds, arms = [], []
-    for name, info in sorted(bots.items()):
-        if name.lower() in HANDPLAY or info.get("account", "").lower().startswith(shell_pfx):
-            continue
-        if _lease_kind(name):
-            continue
-        if not info.get("online") and name not in pending:
-            adds.append({"bot": name, "cmd": "bot add"})
-            pending.add(name)
-        elif info.get("online") and name in pending:
-            # operator 2026-12-02: the grind arm is the mod's own
-            # '/w <bot> grind' function, not the nc strategy line
-            arms.append({"bot": name, "cmd": "grind"})
-            pending.discard(name)
-    for o in adds:
-        print("presence: patrol - %s is offline; bringing it online" % o["bot"])
-    for o in arms:
-        print("presence: patrol - %s confirmed online; arming its grind cycle"
-              % o["bot"])
-    if adds:
-        execute(adds, census(online_only=False), 1.0, dry=False)
-    if arms:
-        execute(arms, census(online_only=False), 1.0, dry=False)
-
-
-def _enforce_loner():
-    """Standing policy (owner 2026-11-12: 'Leo keeps forgetting to kick bots out
-    of his party'): LEO SOLOS - no bot may linger in his group. Every presence
-    tick, each member gets the validated 'group remove' order; the rail does a
-    LIVE DB membership check, rewrites bot members to the 'leave' whisper, and
-    refuses Leo himself. The LLM is still told the member list at heartbeat
-    time - but the policy never depends on model discretion."""
-    try:
-        members = group_members(LEO)
-    except Exception:
-        return []
-    kicked = []
-    for name in members:
-        o = {"bot": name, "cmd": "group remove"}
-        err = validate(o, census(online_only=False))
-        if err:
-            print("presence: loner policy %s" % err)
-            continue
-        try:
-            res = send_order(str(o["bot"]), str(o["cmd"]))
-            kicked.append(res["line"])
-            with open(AUDIT, "a") as f:
-                f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + "HB LONER %s\n"
-                        % res["line"])
-        except Exception as e:
-            print("presence: loner kick failed for %s: %s" % (name, e))
-    if kicked:
-        print("presence: loner policy - %d member(s) out of Leo's group: %s"
-              % (len(kicked), "; ".join(kicked)))
-    return kicked
-
 
 def presence_loop(interval=30.0):
+    """READ-ONLY presence heartbeat (operator 2026-12-06: ALL unsolicited
+    pushes removed - no loner party-kicks, no patrol bot-add/grind arms, no
+    heartbeat LLM turns. The loop only gathers facts and logs them; every
+    order now comes from an explicit operator press (GUI button / daemon
+    whisper). Bots keep their missions on their own."""
     cfg = _wd_conf()
-    state = {"prev_sig": None, "off_streak": 0, "last_err_seq": BOTFB_SEQ[0]}
-    print("presence: heartbeat up - facts only, the LLM decides (policy hours "
-          "%s-%s, group '%s')" % (cfg["ON_H"], cfg["OFF_H"], cfg["GROUP"]))
-    last_hb = 0.0
+    state = {"last_err_seq": BOTFB_SEQ[0]}
+    print("presence: heartbeat up - READ-ONLY facts only (policy hours "
+          "%s-%s, group '%s'); no automatic orders"
+          % (cfg["ON_H"], cfg["OFF_H"], cfg["GROUP"]))
     while True:
         try:
-            if LONER:
-                _enforce_loner()
-            if PATROL:
-                _patrol(state)
             leo, group_on, wanted, svc = _presence_facts(cfg)
             new_errors = max(0, BOTFB_SEQ[0] - state["last_err_seq"])
             if new_errors:
                 state["last_err_seq"] = BOTFB_SEQ[0]
-            facts = (leo, group_on, wanted, svc, new_errors)
-            cond, changed = _hb_condition(facts, state)
-            if cond and (changed or time.time() - last_hb >= HB_MIN_INTERVAL):
-                last_hb = time.time()
-                _hb_turn(facts, cond, cfg)
+                print("presence: %d new bot error whisper(s) surfaced "
+                      "(logged, NOT acted on)" % new_errors)
+            print("presence: leo_online=%d group_online=%d wanted=%d "
+                  "leo_svc=%s new_errors=%d"
+                  % (leo, group_on, wanted, svc, new_errors))
         except Exception as e:
             print("presence: poll error: %s" % e)
         time.sleep(interval)
+
 
 def _turn(sender, channel, text, convs, pending):
     """One whisper-triggered LLM turn (roster -> llm -> queries -> llm ->

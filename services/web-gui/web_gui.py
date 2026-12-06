@@ -52,8 +52,6 @@ Env knobs (all optional):
   WEBGUI_CENSUS         i_was_here  (account prefix for the bot status table)
   WEBGUI_TIMEOUT        15          (seconds, per backend call)
   WEBGUI_WORLD_STALE    900         (worldserver heartbeat staleness, s)
-  WEBGUI_STATE_POLL     300         (state keeper round, s; 0 = off)
-  WEBGUI_STATE_WAIT     15          (per-bot nc ? answer wait in a round, s)
   WEBGUI_BAG_POLL       1           (background bag-sweep round, s; the GUI
                         polls /api/warnings every 1s and gets the latest
                         snapshot - every toon refreshed ~once per round)
@@ -100,13 +98,10 @@ POS_WAIT = float(os.environ.get("WEBGUI_POS_WAIT", "25"))
 # every ~10-15 min; older than this reads "silent". Env knob so tests do
 # not inherit the 900s product default
 WORLD_STALE = float(os.environ.get("WEBGUI_WORLD_STALE", "900"))
-# the rolling STATE KEEPER (operator 2026-12-01: 'set it as a STATE, then
-# every 5 min ping nc ? and confirm the state matches'): the desired
-# state is the durable STATES registry; every STATE_POLL seconds the
-# keeper re-reads nc ? on ONLINE state-bots and re-sends only what
-# drifted. 0 = off.
-STATE_POLL = float(os.environ.get("WEBGUI_STATE_POLL", "300"))
-KEEPER_WAIT = float(os.environ.get("WEBGUI_STATE_WAIT", "15"))
+# the STATES registry is a RECORD of the last state set per bot (display
+# only). There is deliberately NO state keeper any more (operator
+# 2026-12-06: bots keep their missions on their own - the keeper's nc ?
+# pings and re-asserts were unsolicited pushes fighting the operator).
 # the operator's review cursor: everything since the last 'mark reviewed'
 REVIEW_FILE = os.environ.get(
     "WEBGUI_REVIEW_FILE",
@@ -266,38 +261,6 @@ def _states_save():
         pass
 
 
-def _ai_reset_watcher():
-    """Operator invariant (2026-11-25): any 'AI was reset to defaults' seen
-    in the feed must trigger a state re-assert - the reset wipes the
-    strategies we set. Watch the tunnel stream; if the resetting bot has
-    a state in the registry, re-run the state op (which does the NC ?
-    verify loop) and audit it."""
-    cur = 0
-    while True:
-        try:
-            evs = (tunnel_call("get_events_since",
-                               {"after_id": cur, "limit": 200}) or {})
-            for x in evs.get("result", {}).get("events", []):
-                cur = max(cur, int(x.get("id") or 0))
-                if x.get("direction") != "reply":
-                    continue
-                txt = x.get("command") or ""
-                if "ai was reset" not in txt.lower():
-                    continue
-                bot = str(x.get("sender") or "")
-                st = (STATES.get(bot.lower()) or {}).get("state")
-                if st and st in STATE_PRESETS:
-                    _audit("world", "%s: AI was reset - re-asserting the "
-                           "%s state (NC ? verify follows)" % (bot, st))
-                    try:
-                        api_mission(bot, "state", st)
-                    except Exception as e:
-                        _audit("world", "%s re-assert CRASHED: %s"
-                               % (bot, e))
-        except Exception:
-            pass
-        time.sleep(5)
-
 
 def _state_set(bot, state):
     STATES[str(bot).lower()] = {"state": state, "ts": time.time()}
@@ -308,112 +271,6 @@ def _state_clear(bot):
     STATES.pop(str(bot).lower(), None)
     _states_save()
 
-
-KEEPER_STATS = {"rounds": 0, "checked": 0, "unverified": 0, "busy": 0,
-                "drifted": 0, "reasserted": 0, "last_round": None,
-                "last_detail": ""}
-
-
-def _keeper_online(cen):
-    """The online set for a keeper round: the census flag, plus any toon
-    with a fresh live probe answer (the DB flag lies both ways, A5)."""
-    online = set()
-    for row in (cen.get("rows") or []):
-        if str(row[6]) == "1":
-            online.add(str(row[0]).lower())
-    horizon = max(120.0, 2 * max(30.0, POS_POLL))
-    now = time.time()
-    with POSITIONS_LOCK:
-        for name, p in POSITIONS.items():
-            if now - p.get("ts", 0) < horizon:
-                online.add(name.lower())
-    return online
-
-
-def _state_keeper():
-    """The rolling verifier (operator 2026-12-01: the press SENDS, the
-    keeper CONFIRMS every 5 minutes - no per-press readback ceremony).
-    Per round: for every bot with a desired state that is ONLINE, ask
-    nc ? (fast-fail - a bot with a live pending is left to the next
-    round), compare the readback against the preset's markers, and
-    re-send the preset ONLY on drift. Offline bots are never pinged."""
-    while True:
-        try:
-            snap = {k: v for k, v in STATES.items()
-                    if (v or {}).get("state") in STATE_PRESETS}
-            cen = db_call("get_online_census", {"account_like": CENSUS, "guild": CENSUS_GUILD})
-            online = _keeper_online(cen) if cen.get("ok") else set()
-            names = {}
-            for row in (cen.get("rows") or []):
-                names[str(row[0]).lower()] = str(row[0])
-            checked = unverified = busy = drifted = reasserted = 0
-            for key, rec in sorted(snap.items()):
-                if key not in online:
-                    # OFFLINE = RESET TO DEFAULT (operator 2026-12-02): a
-                    # bot that went offline drops its desired state - the
-                    # keeper must never keep whisper-directing a dead bot
-                    if key in STATES:
-                        _state_clear(key)
-                        _audit("keeper", "%s went offline - desired state "
-                               "dropped (offline = reset to default)"
-                               % key)
-                    continue          # never ping an offline bot
-                name = names.get(key, key.capitalize())
-                r = tunnel_call("send_command",
-                                {"bot": name, "cmd": "nc ?", "nowait": True})
-                if not r.get("ok"):
-                    busy += 1         # live pending held by someone else
-                    continue
-                cid = (r.get("result") or {}).get("correlation_id")
-                checked += 1
-                reply = None
-                t0 = time.time()
-                while cid and time.time() - t0 < KEEPER_WAIT:
-                    rr = tunnel_call("get_reply", {"correlation_id": cid})
-                    res = rr.get("result") or {}
-                    rep = res.get("reply")
-                    if rep:
-                        reply = str(rep.get("command") or "")
-                        break
-                    sent = res.get("sent") or {}
-                    if sent.get("status") in ("timeout", "expired"):
-                        break
-                    time.sleep(1)
-                if reply is None:
-                    unverified += 1
-                    continue
-                markers = PRESET_MARKERS.get(rec.get("state"), [])
-                low = reply.lower()
-                confirmed = True if markers == [""] \
-                    else all(m in low for m in markers)
-                if not confirmed:
-                    drifted += 1
-                    _audit("keeper", "%s drifted from %s (nc ?: %r) - "
-                           "re-asserting" % (name, rec.get("state"),
-                                             reply[:120]))
-                    try:
-                        api_mission(name, "state", rec.get("state"))
-                        reasserted += 1
-                    except Exception as e:
-                        _audit("keeper", "%s re-assert CRASHED: %s"
-                               % (name, e))
-            KEEPER_STATS.update(rounds=KEEPER_STATS["rounds"] + 1,
-                                checked=KEEPER_STATS["checked"] + checked,
-                                unverified=KEEPER_STATS["unverified"]
-                                + unverified,
-                                busy=KEEPER_STATS["busy"] + busy,
-                                drifted=KEEPER_STATS["drifted"] + drifted,
-                                reasserted=KEEPER_STATS["reasserted"]
-                                + reasserted,
-                                last_round=_now(),
-                                last_detail="checked %d, drifted %d, "
-                                            "re-asserted %d, unverified %d, "
-                                            "busy %d"
-                                            % (checked, drifted, reasserted,
-                                               unverified, busy))
-        except Exception as e:
-            print("state keeper: round failed: %r" % (e,), flush=True)
-        time.sleep(max(5.0, STATE_POLL))
 
 
 def _now():
@@ -522,12 +379,14 @@ def leo_action(action):
 
 
 # ------------------------------------------------------------- handlers ----
-# --- live position poller: the zone column's true current location ------
+# --- live position prober: the zone column's true current location ------
 # The DB's map/zone are last-flushed NUMBERS (A5/A3 staleness); the live
 # truth is chat-tunnel's inspect position reply, which carries the zone
-# NAME in pipes (the same shape director's _live_position parses). A
-# background thread polls each online bot every WEBGUI_POS_POLL seconds
-# (default 300; 0 = off) and caches the latest answer per toon.
+# NAME in pipes (the same shape director's _live_position parses).
+# MANUAL-ONLY (operator 2026-12-06: no unsolicited sends to bots): the
+# background thread sleeps until /api/sweep (the DB sweep button) fires
+# SWEEP_NOW, then runs ONE paced probe cycle and caches the answers.
+# Per-row "live" buttons use /api/live directly and are unaffected.
 POS_RE = __import__("re").compile(
     r"([-\d.]+) ([-\d.]+) ([-\d.]+) (\d+) [-\d.]+ \|([^|]*)\|")
 POSITIONS = {}
@@ -601,8 +460,9 @@ def _position_loop():
                         del pending[cid]
         except Exception:
             pass
-        # wake immediately when /api/sweep fires, else wait out the cycle
-        SWEEP_NOW.wait(max(30.0, POS_POLL))
+        # manual-only: block until /api/sweep fires (no timed auto-cycle -
+        # an unprompted inspect per bot per round was unsolicited traffic)
+        SWEEP_NOW.wait()
         SWEEP_NOW.clear()
 
 
@@ -846,7 +706,6 @@ def api_overview():
            "missions": api_missions(),
            "handplay": api_handplay(),
            "states": dict(STATES),
-           "state_keeper": dict(KEEPER_STATS),
            "positions": api_positions(),
            "levels": dict(LEVELS),
            "progress": db_call("get_leveling_progress",
@@ -1429,14 +1288,11 @@ def _op_state(bot, dest, d):
             "error": {"code": "bad_request",
                       "message": "state preset must be one of %s"
                                  % ", ".join(STATE_PRESETS)}}
-    # THE OPERATOR'S ARCHITECTURE (2026-12-01, replacing the 2026-11-24
-    # readback->apply->readback loop that cost 10+ seconds per press):
-    # 'when a bot is issued a command set it as a STATE, then every
-    # 5 min ping nc ? and confirm the state matches' - the press SENDS
-    # (the whisper's reply-matching proves delivery); VERIFICATION is
-    # the keeper's periodic job, not per-press ceremony.
-    # multi-whisper presets are paced (back-to-back commands to the
-    # same bot get dropped by the client)
+    # The press SENDS (the whisper's reply-matching proves delivery) and
+    # the state is RECORDED for display. There is no keeper any more
+    # (operator 2026-12-06): bots keep their missions - no periodic nc ?
+    # pings, no re-asserts. Multi-whisper presets are paced (back-to-back
+    # commands to the same bot get dropped by the client)
     paced = []
     for c in STATE_PRESETS[preset]:
         try:
@@ -1460,20 +1316,14 @@ def _op_state(bot, dest, d):
                       r.get("status", "unknown"))
     if sent:
         _state_set(bot, preset)
-    _audit("mission", "%s state %s -> sent=%s (the keeper verifies "
-           "periodically)" % (bot, preset, sent))
-    detail = ("sent - the state keeper verifies it on its 5-minute "
-              "rounds" if sent else
-              "not sent - see the per-order results")
+    _audit("mission", "%s state %s -> sent=%s (recorded; bots keep "
+           "their missions - no auto re-verify)" % (bot, preset, sent))
+    detail = ("sent" if sent else "not sent - see the per-order results")
     return {"ok": sent, "queried_at": _now(),
             "result": {"bot": bot, "status":
                        "sent" if sent else "unconfirmed",
                        "detail": detail},
-            "results": paced,
-            "verify": "the state keeper verifies every 5 min "
-                      "(operator 2026-12-01: the press sends; the "
-                      "keeper confirms - no more per-press "
-                      "readback ceremony)"}
+            "results": paced}
 
 
 def _op_disband(bot, d):
@@ -3281,10 +3131,9 @@ def main():
         print(warn)
     _states_load()
     if POS_POLL > 0:
+        # position probes are MANUAL-ONLY now (operator 2026-12-06: no
+        # unsolicited sends to bots - the loop wakes on /api/sweep only)
         threading.Thread(target=_position_loop, daemon=True).start()
-        threading.Thread(target=_ai_reset_watcher, daemon=True).start()
-    if STATE_POLL > 0:
-        threading.Thread(target=_state_keeper, daemon=True).start()
     srv = ThreadingHTTPServer((BIND, PORT), Handler)
     print("web-gui: http://%s:%d/ (tunnel %s, db-search %s, leo %s [%s], "
           "census prefix %r)" % (BIND, PORT, TUNNEL, DB_SOCK, LEO, LEO_UNIT,
