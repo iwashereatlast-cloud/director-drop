@@ -2000,7 +2000,12 @@ SORT_COLS.forEach((c)=>{
   h.style.cursor='pointer'; h.title='click to sort by '+c;
   h.onclick=()=>{
     if(sortBy===c){ sortDir=-sortDir; } else { sortBy=c; sortDir=1; }
-    document.querySelectorAll('th').forEach(t=>t.textContent=t.textContent.replace(/ [\u25b4\u25be]/g,''));
+    // NEVER textContent a th that holds an input - the first th contains
+    // #sel-all, and wiping it kills the checkbox; the next loadOverview
+    // then threw at $('sel-all').checked and never re-bound the toon
+    // links (live bug: sort by level -> toon popups dead)
+    document.querySelectorAll('th').forEach(t=>{if(t.querySelector('input'))return;
+      t.textContent=t.textContent.replace(/ [\u25b4\u25be]/g,'');});
     h.textContent=h.textContent.replace(/ [\u25b4\u25be]/g,'')+(sortDir>0?' \u25be':' \u25b4');
     loadOverview();
   };
@@ -2135,7 +2140,8 @@ const row=(r)=>'<tr><td><input type="checkbox" class="selbox" data-name="'+esc(r
     $('batch-count').textContent=selBots.size;
     const sboxes=[...document.querySelectorAll('.selbox')];
     const sall=sboxes.length>0&&sboxes.every(b=>selBots.has(b.dataset.name));
-    $('sel-all').checked=sall;
+    const sa=$('sel-all'); if(sa) sa.checked=sall;   // null-guard: a wiped
+    // header must never abort the render before the toonlink bindings below
     $('bots-note').textContent=(d.row_count||0)+' bot rows - '+d.caveat;
   if(o.live_silent){
     const ws=(o.world||{}).state==='silent'
