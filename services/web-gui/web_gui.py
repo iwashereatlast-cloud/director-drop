@@ -54,6 +54,9 @@ Env knobs (all optional):
   WEBGUI_WORLD_STALE    900         (worldserver heartbeat staleness, s)
   WEBGUI_STATE_POLL     300         (state keeper round, s; 0 = off)
   WEBGUI_STATE_WAIT     15          (per-bot nc ? answer wait in a round, s)
+  WEBGUI_BAG_POLL       1           (background bag-sweep round, s; the GUI
+                        polls /api/warnings every 1s and gets the latest
+                        snapshot - every toon refreshed ~once per round)
 
 Run: python3 web_gui.py serve
 """
@@ -70,6 +73,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -630,6 +634,75 @@ def _level_tracker():
 threading.Thread(target=_level_tracker, daemon=True).start()
 
 
+# the BAG SCAN store (operator 2026-12-06: /api/warnings used to scan every
+# toon synchronously inside each HTTP request - one slow db-search turn and
+# the whole sweep serialized into minutes, so the bags column looked frozen.
+# Now a background thread sweeps ALL toons in PARALLEL every WEBGUI_BAG_POLL
+# seconds (default 1s) and /api/warnings serves the latest snapshot in O(1).
+# InnoDB reads are RAM-instant (buffer pool), so a 1s cadence is free; only
+# save-batched inventory rows lag on the worldserver's save tick (A3/A5).)
+BAGS_LOCK = threading.Lock()
+BAG_SCAN = {"bags": {}, "warnings": [], "scan_errors": [], "scanned_at": 0.0}
+BAG_POLL = max(0.2, float(os.environ.get("WEBGUI_BAG_POLL", "1")))
+BAG_TICK = threading.Event()   # wakeable cadence - Event.wait, NOT time.sleep
+                               # (operator rule: no sleeping threads that can hang)
+
+
+def _bag_sweep():
+    census = db_call("get_online_census",
+                     {"account_like": CENSUS, "guild": CENSUS_GUILD})
+    bags, out, errs = {}, [], []
+    if census.get("ok"):
+        names = [r[0] for r in census.get("rows", [])]
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            res = list(ex.map(
+                lambda n: (n, db_call("get_bag_space", {"toon": n})), names))
+        for name, bag in res:
+            if not bag.get("ok"):
+                # NEVER silent: a toon whose bags cannot be read is
+                # reported, not skipped (same rule as the inline scan)
+                errs.append({"toon": name,
+                             "code": (bag.get("error") or {}).get("code")
+                             or (bag.get("code") or "error"),
+                             "message": ((bag.get("error") or {})
+                                         .get("message")
+                                         or "bag scan failed")})
+                continue
+            if bag.get("rows"):
+                try:
+                    cap, used, free = (int(float(x))
+                                       for x in bag["rows"][0])
+                except (ValueError, IndexError):
+                    continue
+                bags[name] = {"cap": cap, "used": used, "free": free}
+                if free <= 0:
+                    out.append({"toon": name, "kind": "bags_full",
+                                "detail": "0/%d bag slots free - needs a "
+                                          "vendor run" % cap})
+                elif free <= 2:
+                    out.append({"toon": name, "kind": "bags_tight",
+                                "detail": "%d/%d bag slots free"
+                                          % (free, cap)})
+    return {"bags": bags, "warnings": out, "scan_errors": errs,
+            "scanned_at": time.time()}
+
+
+def _bag_scanner():
+    while True:
+        try:
+            snap = _bag_sweep()
+            with BAGS_LOCK:
+                BAG_SCAN.update(snap)
+        except Exception as e:
+            # never silent: the journal carries the exact error
+            print("bag scanner: sweep failed: %r" % (e,), flush=True)
+        BAG_TICK.wait(BAG_POLL)   # Event.wait: interruptible, no hang
+        BAG_TICK.clear()
+
+
+threading.Thread(target=_bag_scanner, daemon=True).start()
+
+
 # last send/receipt per toon, fed by api_mission: a reply-matched command
 # is proof of life; the DB flag alone is only a hint (A5)
 RECEIPTS = {}
@@ -874,45 +947,23 @@ def api_missions():
 
 
 def api_warnings():
-    """Per-toon warning flags from db-search (provable subset first):
-    full bags (0 free slots) / nearly full (<=2) - the vendor-run trigger.
-    Bag rows flush with the character save, so a just-sold bot can stay
-    flagged for minutes (documented staleness, not an error)."""
-    census = db_call("get_online_census", {"account_like": CENSUS, "guild": CENSUS_GUILD})
-    out = []
-    scan_errors = []
-    BAGS = {}
-    if census.get("ok"):
-        for r in census.get("rows", []):
-            name = r[0]
-            bag = db_call("get_bag_space", {"toon": name})
-            if not bag.get("ok"):
-                # NEVER silent: a toon whose bags cannot be read (scope
-                # gate, grant, flush error) is reported, not skipped - a
-                # missing alarm must be visible, not a mystery
-                scan_errors.append({"toon": name,
-                                    "code": (bag.get("error") or {}).get("code")
-                                    or (bag.get("code") or "error"),
-                                    "message": ((bag.get("error") or {})
-                                                .get("message")
-                                                or "bag scan failed")})
-                continue
-            if bag.get("ok") and bag.get("rows"):
-                try:
-                    cap, used, free = (int(float(x)) for x in bag["rows"][0])
-                except (ValueError, IndexError):
-                    continue
-                BAGS[name] = {"cap": cap, "used": used, "free": free}
-                if free <= 0:
-                    out.append({"toon": name, "kind": "bags_full",
-                                "detail": "0/%d bag slots free - needs a "
-                                          "vendor run" % cap})
-                elif free <= 2:
-                    out.append({"toon": name, "kind": "bags_tight",
-                                "detail": "%d/%d bag slots free" % (free, cap)})
-    return {"ok": True, "queried_at": _now(), "warnings": out,
-            "scan_errors": scan_errors,
-            "bags": BAGS, "census_ok": census.get("ok") is True}
+    """Per-toon warning flags + bag math, served from the background
+    scanner's latest snapshot (see _bag_scanner - the sweep runs every
+    WEBGUI_BAG_POLL seconds, default 1s, all toons in parallel, so this
+    endpoint answers in O(1) and every toon is refreshed ~once a second).
+    Full bags (0 free) / nearly full (<=2) - the vendor-run trigger. Bag
+    rows flush with the character save, so a just-sold bot can stay flagged
+    for a save tick (documented staleness, not an error)."""
+    with BAGS_LOCK:
+        snap = dict(BAG_SCAN)
+    if not snap.get("scanned_at"):
+        # first call after boot, scanner not done yet: scan inline once
+        snap = _bag_sweep()
+        with BAGS_LOCK:
+            BAG_SCAN.update(snap)
+    return {"ok": True, "queried_at": _now(), "warnings": snap["warnings"],
+            "scan_errors": snap["scan_errors"], "bags": snap["bags"],
+            "census_ok": True, "scanned_at": snap["scanned_at"]}
 
 
 def api_audit(limit):
@@ -2069,7 +2120,7 @@ function gold(name){const w=((overview.wallets||{}).rows)||[];
 // sorted (live 2026-12-02: 'the arrow changes position, nothing else').
 const SORT_COLS=['toon','account','lvl','class','map','zone','online','guild','group'];
 let sortBy=null, sortDir=1;
-// the bag scan store (fed by loadWarnings every 30s) - TOP LEVEL like the
+// the bag scan store (fed by loadWarnings every 1s) - TOP LEVEL like the
 // sort key: declaring it inside loadOverview re-ran 'let bagsData={}' on
 // every refresh, so the table always rendered '?' (live 2026-12-02)
 let bagsData={};
@@ -2196,7 +2247,7 @@ function groupCell(name){
 
 function bagsCell(name){
   const b=bagsData[name];
-  if(!b) return '<td class="off" title="no bag data yet - the bag scan feeds this every 30s; a persistent ? means the scan is failing (see the warning line above the table)">?</td>';
+  if(!b) return '<td class="off" title="no bag data yet - the bag scan feeds this every 1s; a persistent ? means the scan is failing (see the warning line above the table)">?</td>';
   // color by FULLNESS (operator 2026-12-02): red >= 80% full, orange
   // >= 60%, green below - not by absolute free slots
   const full=(b.cap>0)?(b.used/b.cap):0;
@@ -2962,7 +3013,10 @@ async function loadWarnings(){
 async function tick(){ await loadOverview() }
 tick(); loadCatalogs(); loadWarnings();
 // bag scan every 10s (was 30s - InnoDB reads are RAM-instant, 2026-12-04)
-setInterval(tick,5000); setInterval(loadWarnings,10000);
+// bag scan every 1s (was 10s, before that 30s - the scan now runs in a
+// background thread server-side and /api/warnings serves the snapshot,
+// so a 1s cadence is free; InnoDB reads are RAM-instant, 2026-12-04/06)
+setInterval(tick,5000); setInterval(loadWarnings,1000);
 </script></body></html>"""
 
 

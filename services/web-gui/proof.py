@@ -1198,6 +1198,19 @@ def main():
               (wf.get("bags") or {}).get("Ayla", {}).get("free", -1) > 0
               and (wf.get("bags") or {}).get("Ayla", {}).get("cap", 0) >= 16,
               json.dumps(wf.get("bags"))[:200])
+        t0 = time.time()
+        st, wf2, _ = http("GET", base + "/api/warnings")
+        check("warnings answers from the background snapshot (scanned_at set, "
+              "O(1) - not a synchronous per-toon sweep per request)",
+              st == 200 and wf2.get("ok") is True
+              and float(wf2.get("scanned_at") or 0) > 0
+              and (time.time() - t0) < 5,
+              "took %.2fs scanned_at=%s" % (time.time() - t0,
+                                            wf2.get("scanned_at")))
+        check("GUI polls /api/warnings every 1s (was 10s/30s - bag column "
+              "refreshed ~once a second per toon)",
+              "setInterval(loadWarnings,1000)" in page
+              and "setInterval(loadWarnings,10000)" not in page, "")
 
         # --- 6c2. progress + wallets + audit + fleet actions ----------------
         check("overview carries leveling progress (xp/hr per toon)",
