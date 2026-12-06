@@ -478,6 +478,11 @@ def main():
               i_bags != -1 and i_fn != -1 and i_bags < i_fn
               and "let bagsData" not in sjs[i_fn:],
               "decl@%d fn@%d" % (i_bags, i_fn))
+        check("sort-arrow reset never textContents a th holding an input, "
+              "and sel-all is null-guarded (live bug: sort by level wiped "
+              "#sel-all, the next render threw, toon popups went dead)",
+              "if(t.querySelector('input'))return" in sjs
+              and "if(sa) sa.checked=sall" in sjs, "")
         check("the bags cell colors by fullness (red >=80%, orange >=60%, "
               "green below)",
               "full>=0.8" in sjs and "full>=0.6" in sjs
