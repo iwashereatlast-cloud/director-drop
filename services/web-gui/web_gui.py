@@ -2760,6 +2760,28 @@ function renderFired(){
       +' <span class="note">'+(st==='failed'?'FAILED':st)+'</span></div>';
   }).join(''):'<div class="note">no toons selected</div>';
 }
+function batchFeedRender(){
+  // the batch MIRROR: the main chat stream filtered to the selected toons
+  // (same shared feedBuf the toon modal mirrors from - one stream, two views)
+  const el=$('batch-feed'); if(!el)return;
+  try{
+    const rows=feedBuf.filter(x=>{
+      if(isProbeNoise(x))return false;
+      const t=x.target||'',s=x.sender||'';
+      return selBots.has(t)||selBots.has(s);
+    }).slice(-60);
+    el.innerHTML=rows.length?rows.map(x=>{
+      const dir=x.direction==='sent'?'&gt;':'&lt;';
+      const who=esc(x.direction==='sent'?(x.target||''):(x.sender||''));
+      return '<div>'+esc(evTs(x))+' '+dir+' '+who+': '+esc(x.command||'')+'</div>';
+    }).join(''):(feedBuf.length
+      ?'<div class="note">no traffic with the selected toons in the recent stream</div>'
+      :'<div class="note">the chat stream has not loaded yet</div>');
+    el.scrollTop=el.scrollHeight;
+  }catch(err){
+    el.innerHTML='<p class="err">BATCH MIRROR RENDER FAILED: '+esc(String(err&&err.message||err))+'</p>';
+  }
+}
 async function batchFire(op,extra){
   const bots=[...selBots];
   if(!bots.length)return;
@@ -2804,7 +2826,14 @@ async function openBatchModal(){
   const box=$('batch-modal-box');
   box.innerHTML='<h3>command '+n+' selected toon'+(n>1?'s':'')+'</h3>'
     +'<div class="meta">same rails as the per-toon modal - every button fires at ALL selected toons</div>'
-    +'<div class="batch-cols"><div style="flex:1;min-width:360px">'
+    +'<div class="batch-cols">'
+    +'<div style="width:190px;flex:none"><b>fired / waiting</b>'
+    +'<div class="note" style="font-size:11px;margin-bottom:4px">'
+    +'<span style="color:var(--err)">&#9679;</span> to be issued '
+    +'<span style="color:var(--warn)">&#9679;</span> sent '
+    +'<span style="color:var(--ok)">&#9679;</span> heard back</div>'
+    +'<div id="batch-fired" style="max-height:440px;overflow-y:auto"></div></div>'
+    +'<div style="flex:1;min-width:360px">'
     +'<div class="sect"><b>existence</b>'
     +'<button id="b-online">bring online</button> '
     +'<button id="b-offline">take offline</button> '
@@ -2838,20 +2867,20 @@ async function openBatchModal(){
     +'<button id="b-follow">follow</button> '
     +'<button id="b-idle">idle</button> '
     +'<button id="b-standdown" style="background:var(--err)">stand down</button></div></div>'
+    +'<div class="sect"><b>chat with selected</b> (live mirror of the chat stream, selected toons only)'
+    +'<div id="batch-feed" style="max-height:220px;overflow-y:auto;'
+    +'background:#10141a;border:1px solid var(--line);padding:4px;'
+    +'font:12px monospace;white-space:pre-wrap"></div></div>'
     +'</div>'
-    +'<div style="width:190px;flex:none"><b>fired / waiting</b>'
-    +'<div class="note" style="font-size:11px;margin-bottom:4px">'
-    +'<span style="color:var(--err)">&#9679;</span> to be issued '
-    +'<span style="color:var(--warn)">&#9679;</span> sent '
-    +'<span style="color:var(--ok)">&#9679;</span> heard back</div>'
-    +'<div id="batch-fired" style="max-height:440px;overflow-y:auto"></div></div>'
     +'</div>'
     +'<div style="margin-top:10px"><button id="batch-close">close</button> '
     +'<span id="batch-modal-out" class="note"></span></div>';
   $('batch-modal').style.display='flex';
   $('batch-modal').onclick=(e)=>{if(e.target.id==='batch-modal')closeBatchModal()};
   $('batch-close').onclick=closeBatchModal;
-  renderFired();
+  renderFired(); batchFeedRender();
+  if(window._batchFeedTimer){clearInterval(window._batchFeedTimer);}
+  window._batchFeedTimer=setInterval(batchFeedRender,2500);
   const wire=(id,op,extra)=>{const b=$(id);if(!b)return;
     b.onclick=async()=>{b.disabled=true;const lb=b.textContent;b.textContent='firing...';
       await batchFire(op,typeof extra==='function'?extra():extra);
@@ -2883,7 +2912,8 @@ async function openBatchModal(){
   };
   $('b-raw').addEventListener('keydown',e=>{if(e.key==='Enter')rb.click();});
 }
-function closeBatchModal(){$('batch-modal').style.display='none'}
+function closeBatchModal(){$('batch-modal').style.display='none';
+  if(window._batchFeedTimer){clearInterval(window._batchFeedTimer);window._batchFeedTimer=null;}}
 $('batch-cmd').onclick=openBatchModal;
 $('rpgall-go').onclick=async()=>{
   const b=$('rpgall-go'); b.disabled=true;
