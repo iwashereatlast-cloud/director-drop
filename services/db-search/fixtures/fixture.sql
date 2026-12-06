@@ -195,7 +195,8 @@ INSERT INTO acore_world.game_tele VALUES
   (4, 'Theramore',      1, -4010.0, -4500.0, 10.0, 0),
   (5, 'BootyBay',      0, -14420.0, 480.0, 26.0, 0),
   (6, 'Ratchet',        1, -870.0, -3700.0, 10.0, 0),
-  (7, 'Kharanos',       0, -5690.0, -510.0, 400.0, 0);
+  (7, 'Kharanos',       0, -5690.0, -510.0, 400.0, 0),
+  (18, 'RebelCamp',     0, -14300.0, 300.0, 50.0, 0);
 
 -- herbs/veins are GAMEOBJECT_TYPE_CHEST (type 3)
 CREATE TABLE acore_world.gameobject_template (

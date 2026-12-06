@@ -722,6 +722,29 @@ def main():
               "sub-35 -> Rebel Camp)",
               isinstance(lv, dict) and bool(lv.get("plan", {}).get("hub")),
               json.dumps((lv.get("plan") or {}))[:160])
+        # live 2026-12-06: '.tele name X Booty Bay' is REJECTED by the core
+        # (game_tele names are concatenated: BootyBay/RebelCamp) and the bot
+        # stayed in Ironforge. The op must resolve the display hub to the
+        # exact game_tele name before sending - pin over enough random zone
+        # draws to hit STV (Ayla lvl 30 -> band c30_36, override -> RebelCamp)
+        tele_ok = tele_seen = False
+        for _ in range(20):
+            st, lx, _ = http("POST", base + "/api/mission",
+                             {"bot": "Ayla", "op": "rpg", "dest": "wotlk"})
+            pl = (lx.get("plan") or {}) if isinstance(lx, dict) else {}
+            if pl.get("zone") == "Stranglethorn Vale":
+                tele_seen = True
+                ht = pl.get("hub_tele")
+                res = lx.get("results") or []
+                cmds = " ".join(str(r.get("cmd", "")) for r in res)
+                if ht == "RebelCamp" and ".tele name Ayla RebelCamp" in cmds:
+                    tele_ok = True
+                    break
+        check("rpg resolves the guide hub to the exact game_tele name "
+              "(STV lvl 30 -> 'Rebel Camp' -> '.tele name Ayla RebelCamp'; "
+              "a spaced name would be rejected and strand the bot)",
+              tele_seen and tele_ok,
+              "hub_tele=%r" % (pl.get("hub_tele") if tele_seen else None))
         check("rpg plan carries results (go/travel/fallback)",
               isinstance(lv, dict) and bool(lv.get("results")),
               json.dumps(lv)[:160])

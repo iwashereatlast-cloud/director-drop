@@ -1459,6 +1459,22 @@ def _leveling_plan(bot, track, d):
             "note": "seed data - verify zoneId against the world DB before teleporting"}, None
 
 
+def _resolve_tele_name(hub):
+    """game_tele names are CONCATENATED ('BootyBay', 'RebelCamp') - the
+    core's GM '.tele name' only accepts exact game_tele names, so a spaced
+    human name ('Booty Bay') is silently rejected and the bot never moves
+    (live 2026-12-06: rpg sent STV bots '.tele name X Booty Bay' -> they
+    stayed in Ironforge). Resolve the guide's display hub through
+    get_game_tele (space-insensitive match) and return the exact legal
+    name, or None if no tele point exists - never send a guessed name."""
+    if not hub:
+        return None
+    r = db_call("get_game_tele", {"name": str(hub)})
+    if r.get("ok") and r.get("rows"):
+        return str(r["rows"][0][0])
+    return None
+
+
 def _op_rpg(bot, dest, d):
     # the grind-pool leveler front door: plan from data/leveling-guide.json
     # (level + track -> band -> faction-fit zone), set the grind state, and
@@ -1482,15 +1498,28 @@ def _op_rpg(bot, dest, d):
     # from the guide (band level override wins, e.g. STV sub-35 -> Rebel
     # Camp). GM line sent directly from Leo's session, audited.
     if plan.get("hub"):
-        line = ".tele name %s %s" % (bot, plan["hub"])
-        r = tunnel_call("send_command", {"bot": LEO, "cmd": line,
-                                         "nowait": True})
-        _audit("mission", "%s rpg -> .tele name %s %s (%s)"
-               % (bot, bot, plan["hub"], plan["zone"]))
-        results.append({"bot": bot, "cmd": line,
-                        "status": "sent" if r.get("ok") else "failed",
-                        "detail": plan["hub"]})
-        plan["hub"] = plan["hub"]
+        tele = _resolve_tele_name(plan["hub"])
+        plan["hub_tele"] = tele
+        if tele:
+            line = ".tele name %s %s" % (bot, tele)
+            r = tunnel_call("send_command", {"bot": LEO, "cmd": line,
+                                             "nowait": True})
+            _audit("mission", "%s rpg -> .tele name %s %s (hub %r, zone %s)"
+                   % (bot, bot, tele, plan["hub"], plan["zone"]))
+            results.append({"bot": bot, "cmd": line,
+                            "status": "sent" if r.get("ok") else "failed",
+                            "detail": "%s -> %s" % (plan["hub"], tele)})
+        else:
+            # NEVER send a blind tele: no game_tele point = the hub name is
+            # not legal in '.tele name' - report it instead of stranding
+            # the bot in its current city
+            _audit("mission", "%s rpg -> NO game_tele point for hub %r "
+                   "(zone %s) - tele NOT sent" % (bot, plan["hub"],
+                                                   plan["zone"]))
+            results.append({"bot": bot, "cmd": "tele %s" % plan["hub"],
+                            "status": "failed",
+                            "detail": "no game_tele point named %r"
+                                      % plan["hub"]})
     else:
         spot = db_call("get_grind_spot", {"zoneId": plan["zoneId"],
                                           "minlevel": plan["band_min"],
@@ -1589,11 +1618,17 @@ def _op_rpgall(bot, dest, d):
                                 master=LEO, trusted=_trusted_live(), nowait=True)
                 plan, err = _leveling_plan(n, track, d)
                 if plan and plan.get("hub"):
-                    line = ".tele name %s %s" % (n, plan["hub"])
-                    tunnel_call("send_command", {"bot": LEO, "cmd": line,
-                                                 "nowait": True})
-                    _audit("rpgall", "%s: .tele name %s %s (%s)"
-                           % (n, n, plan["hub"], plan["zone"]))
+                    tele = _resolve_tele_name(plan["hub"])
+                    if tele:
+                        line = ".tele name %s %s" % (n, tele)
+                        tunnel_call("send_command", {"bot": LEO, "cmd": line,
+                                                     "nowait": True})
+                        _audit("rpgall", "%s: .tele name %s %s (hub %r, zone %s)"
+                               % (n, n, tele, plan["hub"], plan["zone"]))
+                    else:
+                        _audit("rpgall", "%s: NO game_tele point for hub %r "
+                               "(zone %s) - tele NOT sent"
+                               % (n, plan["hub"], plan["zone"]))
                 _op_state(n, "leveling", d)     # nc +new rpg,+grind,-follow,-gather
                 r = d.submit_orders([{"bot": n, "cmd": "grind"}],
                                     master=LEO, trusted=_trusted_live(), nowait=True)
