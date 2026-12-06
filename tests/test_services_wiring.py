@@ -872,9 +872,9 @@ def main():
         check("Leo online flag from db-search", leo == 1, leo)
         check("hand-play group offline count", group_on == 0, group_on)
         check("service state passed through", svc == "active", svc)
-        msg = director._hb_msg((leo, group_on, wanted, svc, 0), "state change", cfg)
-        check("heartbeat message lists Leo's group members",
-              "Ayla" in msg and "Gau" in msg, msg)
+        check("_hb_msg removed with the heartbeat (presence is read-only "
+              "since 2026-12-06 - no unsolicited LLM turns)",
+              not hasattr(director, "_hb_msg"))
 
         print("== 10. invariants: fewshots + recipes + LLM-boundary fuzz ==")
         # A SKIP is fine when it is about the WORLD (bot offline, not at a
