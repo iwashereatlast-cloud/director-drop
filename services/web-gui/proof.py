@@ -741,8 +741,12 @@ def main():
               and "batch-fired" in page and "batch-feed" in page
               and "batchFeedRender" in page
               and "batch-raw" not in page and "batch-send" not in page
-              and "selbox" in page and "sel-toggle" in page
-              and "rpgall-go" in page, "")
+              and "selbox" in page and "rpgall-go" in page, "")
+        check("select-all + RPG ALL moved INTO the command modal (bar keeps "
+              "only the count + command button; modal opens with 0 selected)",
+              "b-sel-toggle" in page and "b-sel-count" in page
+              and "wireRpgAll" in page
+              and "select toons first" not in page, "")
         check("map column removed; gold column + leader-name group cell added",
               "h-map" not in page and "h-gold" in page
               and "function goldCell" in page and "function groupCell" in page,
