@@ -355,6 +355,19 @@ def leo_active():
         return False
 
 
+def api_leo_logout():
+    """'Leo log out' button: the GM dot-command .logout in say from Leo's
+    session. live 2026-12-06: the headless client does NOT execute the
+    /logout slash line (it just appears in chat) - .logout is the line
+    that actually logs the master out (and cascades the fleet)."""
+    r = tunnel_call("send_command", {"bot": LEO, "cmd": ".logout",
+                                     "nowait": True})
+    _audit("mission", "Leo log out -> .logout -> ok=%s"
+           % bool(r.get("ok")))
+    return {"ok": bool(r.get("ok")), "queried_at": _now(),
+            "result": r.get("result") or r}
+
+
 def leo_action(action):
     if action not in ("start", "stop"):
         return {"ok": False, "queried_at": _now(),
@@ -1370,33 +1383,32 @@ def _op_offline(bot, d):
                 "result": r.get("result") or r}
     # ALL offline = a REAL master logout (operator 2026-12-02: 'if i want
     # all the bots down, i want Leo down too, but he has to LOG OUT, not
-    # just disappear - the chat command /logout'). A master logout
+    # just disappear'; live 2026-12-06: the GM .logout in say - the
+    # headless client never executes the /logout slash line). A master logout
     # cascades every bot offline with him - one line, no per-bot removes,
     # no stale-flag skips. Bring everyone back with the Leo session button.
     if bot == "ALL":
-        r = tunnel_call("send_command", {"bot": LEO, "cmd": "/logout",
+        # live 2026-12-06: the headless client does NOT execute /logout
+        # (slash lines just appear in chat) - the GM dot-command .logout
+        # in say is the one that actually logs the master out
+        r = tunnel_call("send_command", {"bot": LEO, "cmd": ".logout",
                                          "nowait": True})
         okk = bool(r.get("ok"))
-        _audit("mission", "ALL offline -> /logout (master logout cascades "
+        _audit("mission", "ALL offline -> .logout (master logout cascades "
                "the fleet) -> %s"
                % ((r.get("result") or {}).get("line", "?")))
 
         def _relogin():
             # operator 2026-12-02: all-offline logs Leo OUT, waits a few
             # seconds, then logs him back IN (the session unit start) -
-            # the fleet follows the master both ways. If /logout did not
+            # the fleet follows the master both ways. If .logout did not
             # take (Leo still active), fall back to stopping the session
-            # unit - proven reliable live ("turning the leo session off
-            # worked") - before bringing him back.
+            # unit - proven reliable live - before bringing him back.
             time.sleep(5)
-            # live 2026-12-04: the headless client does NOT execute the
-            # /logout slash line (it just appears in chat) - so the session
-            # stop is the PRIMARY mechanism, not a fallback; it cascades
-            # every bot offline with the master (proven live)
             res = leo_action("stop")
             _audit("mission", "ALL offline: session stop (%s) -> ok=%s "
-                   "(the /logout line alone does not log out the headless "
-                   "client)" % (LEO_UNIT, res.get("ok")))
+                   "(fallback in case .logout alone did not log out the "
+                   "headless client)" % (LEO_UNIT, res.get("ok")))
             time.sleep(5)
             res = leo_action("start")
             _audit("mission", "ALL offline follow-up: Leo re-login (start "
@@ -1880,8 +1892,8 @@ letter-spacing:.06em;color:var(--dim);margin-bottom:6px}
     <button id="fleet-online" class="warn">all online</button>
     <button id="fleet-offline" class="warn">all offline</button>
     <button id="disband" class="warn">disband party</button>
-    <button id="status-sweep" class="warn">status sweep</button>
-    <button id="db-sweep" class="warn">db sweep</button>
+    <button id="leo-logout" class="warn" title=".logout in say from Leo's session - logs the master (and the fleet) out">Leo log out</button>
+    <button id="leo-login" title="start the leo session unit - logs Leo (and the fleet) back in">Leo log in</button>
     <button id="panic" style="background:var(--err)">STAND DOWN ALL</button>
   </div>
 </header>
@@ -2441,19 +2453,24 @@ $('fleet-online').onclick=async()=>{
   b.dataset.armed='0';b.textContent='all online';b.disabled=true;
   await jpost('/api/mission',{bot:'ALL',op:'online'});b.disabled=false;setTimeout(loadOverview,1500);
 };
-$('db-sweep').onclick=async()=>{
-  const b=$('db-sweep'); b.disabled=true; b.textContent='sweeping...';
-  await jget('/api/sweep');
-  b.textContent='db sweep'; b.disabled=false;
-  setTimeout(loadOverview,2500);
+// status sweep + db sweep buttons are GONE (2026-12-06): the keeper that
+// made status sweeps necessary is removed, and DB polls are fast (bags 1s,
+// overview 5s) so a manual db sweep is redundant. Leo log out/in replace them.
+$('leo-logout').onclick=async()=>{
+  const b=$('leo-logout'); b.disabled=true;
+  const r=await jpost('/api/leo-logout');
+  $('batch-out').textContent=r.ok
+    ?('Leo .logout sent - master logout takes the fleet down ('+((r.result||{}).line||'')+')')
+    :('REFUSED: '+((r.error||{}).message||'?'));
+  b.disabled=false; setTimeout(loadOverview,1500);
 };
-$('status-sweep').onclick=async()=>{
-  const b=$('status-sweep');
-  if(b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='CONFIRM sweep?';setTimeout(()=>{b.dataset.armed='0';b.textContent='status sweep'},3000);return}
-  b.dataset.armed='0';b.textContent='status sweep';b.disabled=true;
-  const r=await jpost('/api/mission',{bot:'ALL',op:'status'});
-  b.disabled=false;
-  if(r.ok){setTimeout(loadOverview,1500)}
+$('leo-login').onclick=async()=>{
+  const b=$('leo-login'); b.disabled=true;
+  const r=await jpost('/api/leo',{action:'start'});
+  $('batch-out').textContent=r.ok
+    ?('Leo session start -> active='+r.active)
+    :('REFUSED: '+((r.error||{}).message||'?'));
+  b.disabled=false; setTimeout(loadOverview,1500);
 };
 $('disband').onclick=async()=>{
   const b=$('disband');
@@ -3058,6 +3075,7 @@ class Handler(BaseHTTPRequestHandler):
                              "error": "not logged in (POST /login first)"})
             return
         if self.path not in ("/api/query", "/api/live", "/api/leo",
+                            "/api/leo-logout",
                             "/api/mission", "/api/abort",
                             "/api/handplay",
                             "/api/review"):
@@ -3089,6 +3107,8 @@ class Handler(BaseHTTPRequestHandler):
                 resp = {"ok": True, "queried_at": _now(), "review": rv}
             else:
                 resp = api_review()
+        elif self.path == "/api/leo-logout":
+            resp = api_leo_logout()
         else:
             resp = leo_action(req.get("action"))
         self.reply(200, resp)
